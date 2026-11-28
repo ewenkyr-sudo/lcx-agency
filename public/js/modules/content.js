@@ -10,6 +10,24 @@ function ctToast(m, t) { if (typeof showToast === 'function') showToast(m, t || 
 function ctSize(b) { b = Number(b) || 0; if (b < 1024) return b + ' o'; if (b < 1048576) return Math.round(b / 1024) + ' Ko'; if (b < 1073741824) return (b / 1048576).toFixed(1).replace('.', ',') + ' Mo'; return (b / 1073741824).toFixed(2).replace('.', ',') + ' Go'; }
 function ctKind(m) { m = m || ''; return /^image\//.test(m) ? 'image' : /^video\//.test(m) ? 'video' : /^audio\//.test(m) ? 'audio' : /pdf/.test(m) ? 'pdf' : 'doc'; }
 function ctIcon(k) { return { image: '🖼️', video: '🎬', audio: '🎙️', pdf: '📕', doc: '📄' }[k] || '📄'; }
+// couleurs des dossiers : automatiques selon le type (comme sur le Drive), modifiables
+var CT_COLORS = ['#ef4444', '#f97316', '#f59e0b', '#eab308', '#22c55e', '#14b8a6', '#06b6d4', '#3b82f6', '#6366f1', '#a855f7', '#ec4899', '#f43f5e', '#8b5cf6', '#64748b', '#a16207'];
+var CT_AUTO = [
+  [/insta/i, '#ec4899'], [/reveal/i, '#a855f7'], [/^mym|my m/i, '#f97316'], [/onlyfans|^of\b/i, '#06b6d4'], [/tik ?tok/i, '#14b8a6'], [/telegram/i, '#3b82f6'],
+  [/script/i, '#f59e0b'], [/contrat|fiche|documents? perso|fiscal|cni|banque|identifiant|domicil/i, '#eab308'], [/photo de profil/i, '#f43f5e'],
+  [/welcome|bienvenue/i, '#22c55e'], [/planning/i, '#6366f1'], [/sop/i, '#64748b'], [/stats|chiffre|tracking|log/i, '#10b981'],
+  [/d[ée]j[aà] (utilis|used|fait)/i, '#94a3b8'], [/nouveau|[àa] faire/i, '#22c55e'], [/hors script/i, '#f97316']
+];
+function ctColor(f) {
+  if (!f) return '#64748b';
+  if (f.color) return f.color;
+  for (var i = 0; i < CT_AUTO.length; i++) if (CT_AUTO[i][0].test(f.name)) return CT_AUTO[i][1];
+  return f.parent_id ? ctColor(ctFolder(f.parent_id)) : '#64748b';
+}
+function ctFolderSvg(col, priv) {
+  return '<svg width="30" height="26" viewBox="0 0 30 26"><path d="M2 5a3 3 0 0 1 3-3h7l3 3h10a3 3 0 0 1 3 3v13a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3z" fill="' + col + '"/><path d="M2 9h26v12a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3z" fill="' + col + '" style="filter:brightness(1.15)"/>'
+    + (priv ? '<g transform="translate(10.5 10.5)" fill="#fff"><rect x="0" y="4" width="9" height="7" rx="1.5"/><path d="M2 4V3a2.5 2.5 0 0 1 5 0v1" fill="none" stroke="#fff" stroke-width="1.6"/></g>' : '') + '</svg>';
+}
 function ctRaw(id, dl) { return '/api/content/files/' + id + '/raw' + (dl ? '?dl=1' : ''); }
 
 function renderContent() {
@@ -77,7 +95,7 @@ function ctRenderMain() {
   if (!el) return;
   var w = ct.me.write, admin = ct.me.admin;
   var crumbs = '<a href="#" onclick="event.preventDefault();ctOpen(null)">' + ctEsc(ctModelName()) + '</a>' + ctPath(ct.folder).map(function(f) {
-    return ' <span style="opacity:.5">›</span> <a href="#" onclick="event.preventDefault();ctOpen(' + f.id + ')">' + ctEsc(f.name) + '</a>';
+    return ' <span style="opacity:.5">›</span> <a href="#" onclick="event.preventDefault();ctOpen(' + f.id + ')" style="display:inline-flex;align-items:center;gap:6px"><i style="width:9px;height:9px;border-radius:3px;background:' + ctColor(f) + '"></i>' + ctEsc(f.name) + '</a>';
   }).join('');
   var subs = ctChildren(ct.folder);
   var html = '<div class="ct-top"><div class="ct-crumbs">' + crumbs + (ct.folder && ctIsPrivate(ct.folder) ? ' <span class="ct-lock" title="Visible seulement des admins et de la modèle">🔒 privé</span>' : '') + '</div>'
@@ -94,8 +112,9 @@ function ctRenderMain() {
     }
     if (subs.length) html += '<div class="ct-grid ct-folders">' + subs.map(function(f) {
       var n = ctCountDeep(f.id);
-      return '<div class="ct-folder" onclick="ctOpen(' + f.id + ')" ' + (w ? 'ondragover="ctDragOver(event,this)" ondragleave="this.classList.remove(\'ct-over\')" ondrop="ctDropOn(event,' + f.id + ',this)"' : '') + '>'
-        + '<span class="ct-ficon">' + (f.private ? '🔒' : '📁') + '</span><span class="ct-fname">' + ctEsc(f.name) + '<span class="ct-fmeta">' + (n ? n + ' fichier' + (n > 1 ? 's' : '') : 'vide') + '</span></span>'
+      var col = ctColor(f);
+      return '<div class="ct-folder" style="--fc:' + col + '" onclick="ctOpen(' + f.id + ')" ' + (w ? 'ondragover="ctDragOver(event,this)" ondragleave="this.classList.remove(\'ct-over\')" ondrop="ctDropOn(event,' + f.id + ',this)"' : '') + '>'
+        + '<span class="ct-ficon">' + ctFolderSvg(col, f.private) + '</span><span class="ct-fname">' + ctEsc(f.name) + '<span class="ct-fmeta">' + (n ? n + ' fichier' + (n > 1 ? 's' : '') : 'vide') + '</span></span>'
         + (w ? '<button class="ct-more" title="Options" onclick="event.stopPropagation();ctFolderMenu(' + f.id + ')">⋯</button>' : '') + '</div>';
     }).join('') + '</div>';
     if (ct.files.length) html += ctFilesHtml(ct.files);
@@ -206,12 +225,17 @@ function ctFolderMenu(id) {
   var admin = ct.me.admin;
   ctModal('📁 ' + ctEsc(f.name),
     '<div class="form-group"><label class="form-label">Nom</label><input class="form-input" id="ct-rn" value="' + ctEsc(f.name) + '"></div>'
+    + '<div class="form-group"><label class="form-label">Couleur</label><div class="ct-colors" id="ct-colors">'
+      + '<button type="button" class="ct-sw' + (!f.color ? ' on' : '') + '" data-c="" title="Automatique" style="background:conic-gradient(#ec4899,#a855f7,#06b6d4,#22c55e,#f59e0b,#ec4899)" onclick="ctPickColor(this)">A</button>'
+      + CT_COLORS.map(function(c) { return '<button type="button" class="ct-sw' + (f.color === c ? ' on' : '') + '" data-c="' + c + '" style="background:' + c + '" onclick="ctPickColor(this)"></button>'; }).join('') + '</div></div>'
     + (admin ? '<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-bottom:10px"><input type="checkbox" id="ct-rp"' + (f.private ? ' checked' : '') + '> 🔒 Privé (admins et modèle seulement)</label>' : ''),
     (admin ? '<button class="btn btn-ghost" style="color:var(--accent-red);margin-right:auto" onclick="ctDeleteFolder(' + id + ')">Supprimer</button>' : '')
     + '<button class="btn btn-primary" onclick="ctSaveFolderEdit(' + id + ')">Enregistrer</button>');
 }
+function ctPickColor(btn) { document.querySelectorAll('#ct-colors .ct-sw').forEach(function(x) { x.classList.toggle('on', x === btn); }); }
 function ctSaveFolderEdit(id) {
   var b = { name: document.getElementById('ct-rn').value }, p = document.getElementById('ct-rp');
+  var sw = document.querySelector('#ct-colors .ct-sw.on'); if (sw) b.color = sw.getAttribute('data-c') || null;
   if (p) b.private = p.checked;
   ctApi('PUT', '/folders/' + id, b).then(function() { ctCloseModal(); ctRefresh(); }).catch(function(e) { ctToast(e.message, 'error'); });
 }
