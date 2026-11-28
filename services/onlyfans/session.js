@@ -12,38 +12,63 @@ function cookieObj(c) {
   return { name: String(c.name), value: String(c.value), domain: c.domain || '.onlyfans.com', path: c.path || '/', secure: c.secure !== false, httpOnly: !!c.httpOnly, sameSite, expires: Number.isFinite(exp) ? exp : -1 };
 }
 
-function normalize(input) {
-  let o = input;
+// navigateur « normal » si on n'a pas celui de la personne (sinon Playwright se présente comme HeadlessChrome)
+const DEFAULT_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36';
+
+function parseOne(raw) {
+  let o = raw;
+  if (o == null || (typeof o === 'string' && !o.trim())) return null;
   if (typeof o === 'string') {
-    try { o = JSON.parse(o.trim()); } catch (e) { throw new Error('Export illisible : relance le favori « Session OnlyFans » sur onlyfans.com'); }
+    try { o = JSON.parse(o.trim()); } catch (e) { throw new Error('Texte illisible : recopie-le (Cookie-Editor > Export > JSON, ou le favori « Session OnlyFans »)'); }
   }
-  if (!o || typeof o !== 'object') throw new Error('Export vide');
-  let cookies = [], local = {}, session = {}, ua = null;
+  if (!o || typeof o !== 'object') return null;
+  const part = { cookies: [], local: {}, session: {}, ua: null, browser: false };
   if (Array.isArray(o)) { // export de cookies (extension)
-    cookies = o.filter(c => c && c.name && /onlyfans\.com$/.test(String(c.domain || '.onlyfans.com').replace(/^\./, ''))).map(cookieObj);
+    part.cookies = o.filter(c => c && c.name && /onlyfans\.com$/.test(String(c.domain || '.onlyfans.com').replace(/^\./, ''))).map(cookieObj);
   } else if (o.origins) { // storageState
-    cookies = (o.cookies || []).map(cookieObj);
+    part.cookies = (o.cookies || []).map(cookieObj);
     const og = o.origins.find(x => x.origin === ORIGIN) || {};
-    (og.localStorage || []).forEach(kv => { local[kv.name] = kv.value; });
+    (og.localStorage || []).forEach(kv => { part.local[kv.name] = kv.value; });
+    part.browser = Object.keys(part.local).length > 0;
   } else {
-    if (o.site && o.site !== 'onlyfans') throw new Error('Cet export ne vient pas d\'OnlyFans');
-    local = o.local || {}; session = o.session || {}; ua = typeof o.ua === 'string' ? o.ua.slice(0, 300) : null;
-    cookies = String(o.cookies || '').split(';').map(s => s.trim()).filter(Boolean).map(s => {
-      const i = s.indexOf('=');
-      return cookieObj({ name: s.slice(0, i), value: s.slice(i + 1) });
+    if (o.site && o.site !== 'onlyfans') throw new Error('Ce texte ne vient pas d\'OnlyFans');
+    part.browser = true;
+    part.local = o.local || {}; part.session = o.session || {}; part.ua = typeof o.ua === 'string' ? o.ua.slice(0, 300) : null;
+    part.cookies = String(o.cookies || '').split(';').map(x => x.trim()).filter(Boolean).map(x => {
+      const i = x.indexOf('=');
+      return cookieObj({ name: x.slice(0, i), value: x.slice(i + 1) });
     });
-    if (Array.isArray(o.cookieList)) cookies = cookies.concat(o.cookieList.map(cookieObj));
+    if (Array.isArray(o.cookieList)) part.cookies = part.cookies.concat(o.cookieList.map(cookieObj));
   }
-  const names = new Set(cookies.map(c => c.name));
-  if (!names.has('auth_id')) throw new Error('Pas de connexion OnlyFans dans cet export : ouvre onlyfans.com en étant connecté au compte de la modèle, puis relance le favori.');
-  if (!names.has('sess')) throw Object.assign(new Error('Il manque le cookie « sess » (OnlyFans le cache aux favoris). Exporte les cookies avec l\'extension Cookie-Editor (bouton Export > JSON) et colle ce texte à la place.'), { code: 'NO_SESS' });
-  return { cookies, local, session, ua, savedAt: new Date().toISOString() };
+  return part;
 }
 
-function toPlaywright(sess) {
+// input : export Cookie-Editor (cookies cachés compris) ; extra : texte du favori (jeton du navigateur + navigateur utilisé).
+// Les deux peuvent être collés dans n'importe quelle case.
+function normalize(input, extra) {
+  const parts = [parseOne(input), parseOne(extra)].filter(Boolean);
+  if (!parts.length) throw new Error('Colle l\'export Cookie-Editor');
+  const byName = new Map();
+  // cookies du favori d'abord, puis ceux de Cookie-Editor (plus complets) par-dessus
+  parts.slice().sort((a, b) => Number(b.browser) - Number(a.browser)).forEach(p => p.cookies.forEach(c => byName.set(c.name, c)));
+  const cookies = [...byName.values()];
+  const local = Object.assign({}, ...parts.map(p => p.local));
+  const session = Object.assign({}, ...parts.map(p => p.session));
+  const ua = (parts.find(p => p.ua) || {}).ua || null;
+  const names = new Set(cookies.map(c => c.name));
+  if (!names.has('auth_id') || !names.has('sess')) {
+    const onlyBrowser = parts.every(p => p.browser && !p.cookies.some(c => c.name === 'sess'));
+    throw Object.assign(new Error(onlyBrowser
+      ? 'Il manque l\'export Cookie-Editor : sur onlyfans.com (connecté), Cookie-Editor > Export > JSON, puis colle-le dans la 1re case.'
+      : 'Pas de connexion OnlyFans dans cet export : fais l\'export Cookie-Editor sur onlyfans.com en étant connecté au compte de la modèle.'), { code: 'NO_SESS' });
+  }
+  return { cookies, local, session, ua, hasBrowser: parts.some(p => p.browser), savedAt: new Date().toISOString() };
+}
+
+function toPlaywright(sess, origin = ORIGIN) {
   return {
-    storageState: { cookies: sess.cookies || [], origins: [{ origin: ORIGIN, localStorage: Object.entries(sess.local || {}).map(([name, value]) => ({ name, value })) }] },
-    initScript: `(() => { try { if (location.origin !== ${JSON.stringify(ORIGIN)}) return; const s = ${JSON.stringify(sess.session || {})}; for (const k in s) if (sessionStorage.getItem(k) === null) sessionStorage.setItem(k, s[k]); } catch (e) {} })();`,
+    storageState: { cookies: sess.cookies || [], origins: [{ origin, localStorage: Object.entries(sess.local || {}).map(([name, value]) => ({ name, value })) }] },
+    initScript: `(() => { try { if (location.origin !== ${JSON.stringify(origin)}) return; const s = ${JSON.stringify(sess.session || {})}; for (const k in s) if (sessionStorage.getItem(k) === null) sessionStorage.setItem(k, s[k]); } catch (e) {} })();`,
   };
 }
 
@@ -86,6 +111,6 @@ function findSubscribers(json) {
 }
 
 // favori : copie cookies visibles + localStorage + sessionStorage
-const BOOKMARKLET = "javascript:(()=>{if(!/(^|\\.)onlyfans\\.com$/.test(location.hostname)){alert('Ouvre onlyfans.com d\\'abord');return}const d={v:1,site:'onlyfans',cookies:document.cookie,local:{...localStorage},session:{...sessionStorage},ua:navigator.userAgent};if(!/(^|; )auth_id=/.test(d.cookies)){alert('OnlyFans cache ses cookies de connexion au favori. Utilise l\\'extension Cookie-Editor : Export > JSON, puis colle le texte dans le CRM (Stats OnlyFans > Connexion).');return}const t=JSON.stringify(d);navigator.clipboard.writeText(t).then(()=>alert('Session OnlyFans copiée ✅ Colle-la dans le CRM (Stats OnlyFans > Connexion).'),()=>prompt('Copie ce texte :',t))})()";
+const BOOKMARKLET = "javascript:(()=>{if(!/(^|\\.)onlyfans\\.com$/.test(location.hostname)){alert('Ouvre onlyfans.com d\\'abord (connecté au compte de la modèle)');return}const d={v:2,site:'onlyfans',cookies:document.cookie,local:{...localStorage},session:{...sessionStorage},ua:navigator.userAgent};const t=JSON.stringify(d);navigator.clipboard.writeText(t).then(()=>alert('Infos du navigateur copiées ✅ Colle-les dans la 2e case du CRM (Stats OnlyFans > Connexion).'),()=>prompt('Copie ce texte :',t))})()";
 
-module.exports = { ORIGIN, OF_PERIOD_NET, normalize, toPlaywright, parseChart, parseTransactions, findSubscribers, BOOKMARKLET };
+module.exports = { DEFAULT_UA, ORIGIN, OF_PERIOD_NET, normalize, toPlaywright, parseChart, parseTransactions, findSubscribers, BOOKMARKLET };
