@@ -1389,8 +1389,12 @@
 .ct-folders { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
 .ct-files { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 .ct-folder { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--bg-base, #0a0a0b); border: 1px solid var(--border-default, rgba(255,255,255,.06)); cursor: pointer; transition: border-color .15s, background .15s; position: relative; }
-.ct-folder:hover, .ct-folder.ct-over { border-color: var(--accent-blue, #3b82f6); background: rgba(59,130,246,.06); }
-.ct-ficon { font-size: 22px; }
+.ct-folder { --fc: #64748b; border-left: 3px solid var(--fc); background: linear-gradient(90deg, color-mix(in srgb, var(--fc) 14%, transparent), transparent 70%), var(--bg-base, #0a0a0b); }
+.ct-folder:hover, .ct-folder.ct-over { border-color: var(--fc); background: linear-gradient(90deg, color-mix(in srgb, var(--fc) 24%, transparent), transparent 80%), var(--bg-base, #0a0a0b); }
+.ct-ficon { display: flex; flex-shrink: 0; }
+.ct-colors { display: flex; flex-wrap: wrap; gap: 6px; }
+.ct-sw { width: 26px; height: 26px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; color: #fff; font-size: 11px; font-weight: 700; padding: 0; }
+.ct-sw.on { border-color: #fff; box-shadow: 0 0 0 2px var(--accent-blue, #3b82f6); }
 .ct-fname { flex: 1; min-width: 0; font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ct-fmeta { display: block; font-size: 11px; font-weight: 400; color: var(--text-tertiary); line-height: 1.4; }
 .ct-more { background: none; border: 0; color: var(--text-tertiary); cursor: pointer; font-size: 16px; padding: 0 4px; border-radius: 6px; }

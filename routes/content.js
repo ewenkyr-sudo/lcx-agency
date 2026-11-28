@@ -102,7 +102,7 @@ router.get('/models/:mid/tree', wrap(async (req, res) => {
   const c = await ctx(req);
   const m = await canModel(req, c, req.params.mid);
   const { rows } = await pool.query(
-    `SELECT d.id, d.parent_id, d.name, d.private, d.position,
+    `SELECT d.id, d.parent_id, d.name, d.private, d.position, d.color,
        (SELECT COUNT(*)::int FROM content_files f WHERE f.folder_id = d.id) AS files,
        (SELECT MAX(created_at) FROM content_files f WHERE f.folder_id = d.id) AS last_upload
      FROM content_folders d WHERE d.model_id = $1 AND d.agency_id = $2 ORDER BY d.position, d.name`, [m.id, req.agencyId]);
@@ -163,6 +163,7 @@ router.put('/folders/:id', wrap(async (req, res) => {
   const b = req.body || {};
   const sets = [], vals = [f.id];
   if (b.name !== undefined) { vals.push(cleanName(b.name)); sets.push(`name = $${vals.length}`); }
+  if (b.color !== undefined) { const col = b.color ? String(b.color) : null; if (col && !/^#[0-9a-f]{6}$/i.test(col)) throw fail(400, 'Couleur invalide'); vals.push(col); sets.push(`color = $${vals.length}`); }
   if (b.private !== undefined) { if (!c.admin) throw fail(403, 'Seul un admin change la confidentialité'); vals.push(!!b.private); sets.push(`private = $${vals.length}`); }
   if (b.parent_id !== undefined) {
     let pid = null;
