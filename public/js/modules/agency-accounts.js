@@ -12,10 +12,24 @@ function getAccCatLabel(cat) { return t(cat.labelKey); }
 
 var agencyAccounts = [];
 
+var accTab = 'tiktok';
+function accSwitch(tab) { accTab = tab; renderAgencyAccounts(); }
+function accTabsHtml() {
+  return '<div class="tabs" style="margin-bottom:16px">'
+    + [['tiktok', '🎵 TikTok Live'], ['instagram', '📸 Instagram']].map(function(x) { return '<button class="tab' + (accTab === x[0] ? ' active' : '') + '" onclick="accSwitch(\'' + x[0] + '\')">' + x[1] + '</button>'; }).join('') + '</div>';
+}
+
 async function renderAgencyAccounts() {
   var container = document.getElementById('accounts-content');
   var actions = document.getElementById('accounts-actions');
   if (!container) return;
+  var sub = document.querySelector('#section-accounts .page-subtitle');
+  if (sub) sub.textContent = accTab === 'tiktok' ? 'Comptes TikTok des lives : modèle, bans et accès' : 'Comptes Instagram de l\'agence';
+  if (accTab === 'tiktok') {
+    container.innerHTML = accTabsHtml() + '<div id="tk-root"></div>';
+    renderTiktokAccounts(document.getElementById('tk-root'), actions);
+    return;
+  }
   if (isAdmin()) {
     actions.innerHTML = '<button class="btn btn-primary" onclick="openAddAccountModal()">' + t('acc.add_btn') + '</button>';
   }
@@ -31,7 +45,7 @@ async function renderAgencyAccounts() {
   var growing = agencyAccounts.filter(function(a) { return a.current_followers > a.previous_followers; }).length;
   var declining = agencyAccounts.filter(function(a) { return a.current_followers < a.previous_followers && a.previous_followers > 0; }).length;
 
-  var html = '<div class="coaching-kpi-bar" style="grid-template-columns:repeat(auto-fit,minmax(90px,1fr));margin-bottom:20px">'
+  var html = accTabsHtml() + '<div class="coaching-kpi-bar" style="grid-template-columns:repeat(auto-fit,minmax(90px,1fr));margin-bottom:20px">'
     + '<div class="coaching-kpi"><div class="coaching-kpi-value">' + total + '</div><div class="coaching-kpi-label">' + t('acc.total') + '</div></div>'
     + ACCOUNT_CATEGORIES.map(function(c) {
       return '<div class="coaching-kpi"><div class="coaching-kpi-value" style="color:' + c.color + '">' + (byCat[c.key] || 0) + '</div><div class="coaching-kpi-label">' + c.icon + ' ' + getAccCatLabel(c) + '</div></div>';

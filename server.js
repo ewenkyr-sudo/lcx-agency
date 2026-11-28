@@ -4993,6 +4993,7 @@ app.use('/api/mym', require('./routes/mym'));
 app.use('/api/onlyfans', require('./routes/onlyfans'));
 app.use('/api/platforms', require('./routes/platforms'));
 app.use('/api/sfs', require('./routes/sfs'));
+app.use('/api/tiktok-accounts', require('./routes/tiktok-accounts'));
 
 // ============ CATCH-ALL (must be last route) ============
 app.get('*', (req, res) => {
@@ -5011,6 +5012,7 @@ async function start() {
   await require('./db/mym-schema').initMymDB();
   await require('./db/onlyfans-schema').initOnlyfansDB();
   await require('./db/sfs-schema').initSfsDB();
+  await require('./db/tiktok-schema').initTiktokDB();
   if (process.env.REVEAL_API_SYNC !== 'false') require('./services/reveal-api/sync').start();
   if (process.env.WYSPER_SYNC !== 'false') require('./services/wysper/sync').start();
   if (process.env.MYM_SYNC !== 'false') require('./services/mym/sync').start();
