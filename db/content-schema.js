@@ -14,6 +14,7 @@ async function initContentDB() {
       created_by INTEGER,
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
+    ALTER TABLE content_folders ADD COLUMN IF NOT EXISTS color TEXT;
     CREATE INDEX IF NOT EXISTS content_folders_model ON content_folders (model_id, parent_id);
     CREATE TABLE IF NOT EXISTS content_files (
       id SERIAL PRIMARY KEY,
