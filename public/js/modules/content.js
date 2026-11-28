@@ -1,0 +1,349 @@
+// Contenu : la bibliothèque de chaque modèle (remplace le Google Drive)
+var ct = { me: null, models: [], model: null, folders: [], folder: null, files: [], sel: {}, q: '', uploads: [], view: [] };
+
+function ctEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function ctApi(method, url, body) {
+  return fetch('/api/content' + url, { method: method, credentials: 'include', headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined })
+    .then(function(r) { return r.json().catch(function() { return {}; }).then(function(j) { if (!r.ok) throw new Error(j.error || ('Erreur ' + r.status)); return j; }); });
+}
+function ctToast(m, t) { if (typeof showToast === 'function') showToast(m, t || 'info'); }
+function ctSize(b) { b = Number(b) || 0; if (b < 1024) return b + ' o'; if (b < 1048576) return Math.round(b / 1024) + ' Ko'; if (b < 1073741824) return (b / 1048576).toFixed(1).replace('.', ',') + ' Mo'; return (b / 1073741824).toFixed(2).replace('.', ',') + ' Go'; }
+function ctKind(m) { m = m || ''; return /^image\//.test(m) ? 'image' : /^video\//.test(m) ? 'video' : /^audio\//.test(m) ? 'audio' : /pdf/.test(m) ? 'pdf' : 'doc'; }
+function ctIcon(k) { return { image: '🖼️', video: '🎬', audio: '🎙️', pdf: '📕', doc: '📄' }[k] || '📄'; }
+function ctRaw(id, dl) { return '/api/content/files/' + id + '/raw' + (dl ? '?dl=1' : ''); }
+
+function renderContent() {
+  var c = document.getElementById('content-lib');
+  if (!c) return;
+  if (!c.dataset.ready) {
+    c.dataset.ready = '1';
+    c.innerHTML = '<div class="ct-wrap"><aside class="ct-side" id="ct-side"></aside><section class="ct-main" id="ct-main"></section></div><div id="ct-uploads"></div>';
+    var main = document.getElementById('ct-main');
+    ['dragenter', 'dragover'].forEach(function(ev) { main.addEventListener(ev, function(e) { if (!ct.me || !ct.me.write || !ct.model || !e.dataTransfer || Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') < 0) return; e.preventDefault(); main.classList.add('ct-drop'); }); });
+    ['dragleave', 'drop'].forEach(function(ev) { main.addEventListener(ev, function(e) { if (ev === 'dragleave' && main.contains(e.relatedTarget)) return; main.classList.remove('ct-drop'); }); });
+    main.addEventListener('drop', function(e) { if (!ct.me || !ct.me.write || !ct.model || !e.dataTransfer || !e.dataTransfer.files.length) return; e.preventDefault(); ctUpload(e.dataTransfer.files); });
+  }
+  ctApi('GET', '/me').then(function(me) { ct.me = me; return ctLoadModels(); }).catch(function(e) {
+    document.getElementById('ct-main').innerHTML = '<div class="empty-state">' + ctEsc(e.message) + '</div>';
+  });
+}
+function ctLoadModels() {
+  return ctApi('GET', '/models').then(function(rows) {
+    ct.models = rows;
+    if (!ct.model && rows.length) ct.model = rows[0].id;
+    if (ct.model && !rows.some(function(m) { return m.id === ct.model; })) ct.model = rows.length ? rows[0].id : null;
+    ctRenderSide();
+    if (ct.model) return ctOpenModel(ct.model, ct.folder);
+    document.getElementById('ct-main').innerHTML = '<div class="empty-state" style="padding:40px">' + (ct.me.model ? 'Ton compte n\'est relié à aucune modèle pour l\'instant : demande à ton manager de le relier.' : 'Aucune modèle.') + '</div>';
+  });
+}
+function ctRenderSide() {
+  var el = document.getElementById('ct-side');
+  if (!el) return;
+  el.innerHTML = '<div class="ct-side-title">Modèles</div>'
+    + '<select class="form-input ct-side-select" onchange="ctOpenModel(Number(this.value))">' + ct.models.map(function(m) { return '<option value="' + m.id + '"' + (m.id === ct.model ? ' selected' : '') + '>' + ctEsc(m.name) + '</option>'; }).join('') + '</select>'
+    + '<div class="ct-side-list">' + ct.models.map(function(m) {
+      return '<button class="ct-model' + (m.id === ct.model ? ' active' : '') + '" onclick="ctOpenModel(' + m.id + ')">'
+        + (typeof modelAvatarHtml === 'function' ? modelAvatarHtml(m, 28, false) : '')
+        + '<span style="flex:1;min-width:0;text-align:left"><span style="display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + ctEsc(m.name) + '</span>'
+        + '<span style="font-size:11px;color:var(--text-tertiary)">' + (m.files ? m.files + ' fichier' + (m.files > 1 ? 's' : '') + ' · ' + ctSize(m.bytes) : 'vide') + '</span></span></button>';
+    }).join('') + '</div>'
+    + (ct.me && ct.me.admin ? '<button class="btn btn-ghost" style="width:100%;margin-top:10px;font-size:12px" onclick="ctModelUsers()">👤 Comptes des modèles</button>' : '');
+}
+function ctOpenModel(id, folderId) {
+  if (ct.model !== id) { ct.folder = null; folderId = null; }
+  ct.model = id; ct.sel = {}; ct.q = '';
+  ctRenderSide();
+  return ctApi('GET', '/models/' + id + '/tree').then(function(t) {
+    ct.folders = t.folders; ct.rootFiles = t.root_files;
+    if (folderId && !ct.folders.some(function(f) { return f.id === folderId; })) folderId = null;
+    return ctOpen(folderId || null);
+  }).catch(function(e) { ctToast(e.message, 'error'); });
+}
+function ctOpen(folderId) {
+  ct.folder = folderId; ct.sel = {};
+  var q = folderId ? '?folder_id=' + folderId : '?model_id=' + ct.model;
+  return ctApi('GET', '/files' + q).then(function(files) { ct.files = files; ctRenderMain(); }).catch(function(e) { ctToast(e.message, 'error'); });
+}
+function ctFolder(id) { return ct.folders.find(function(f) { return f.id === id; }); }
+function ctChildren(pid) { return ct.folders.filter(function(f) { return (f.parent_id || null) === (pid || null); }).sort(function(a, b) { return a.position - b.position || a.name.localeCompare(b.name); }); }
+function ctPath(id) { var out = [], f = ctFolder(id); while (f) { out.unshift(f); f = ctFolder(f.parent_id); } return out; }
+function ctIsPrivate(id) { return ctPath(id).some(function(f) { return f.private; }); }
+function ctCountDeep(id) { return (ctFolder(id) || {}).files + ctChildren(id).reduce(function(s, c) { return s + ctCountDeep(c.id); }, 0); }
+function ctModelName() { return (ct.models.find(function(m) { return m.id === ct.model; }) || {}).name || ''; }
+
+function ctRenderMain() {
+  var el = document.getElementById('ct-main');
+  if (!el) return;
+  var w = ct.me.write, admin = ct.me.admin;
+  var crumbs = '<a href="#" onclick="event.preventDefault();ctOpen(null)">' + ctEsc(ctModelName()) + '</a>' + ctPath(ct.folder).map(function(f) {
+    return ' <span style="opacity:.5">›</span> <a href="#" onclick="event.preventDefault();ctOpen(' + f.id + ')">' + ctEsc(f.name) + '</a>';
+  }).join('');
+  var subs = ctChildren(ct.folder);
+  var html = '<div class="ct-top"><div class="ct-crumbs">' + crumbs + (ct.folder && ctIsPrivate(ct.folder) ? ' <span class="ct-lock" title="Visible seulement des admins et de la modèle">🔒 privé</span>' : '') + '</div>'
+    + '<div class="ct-actions">'
+    + '<input class="form-input" id="ct-q" placeholder="🔍 Chercher un fichier" value="' + ctEsc(ct.q) + '" style="width:190px;padding:6px 10px;font-size:13px" oninput="ctSearch(this.value)">'
+    + (w ? '<button class="btn btn-secondary" style="padding:6px 12px" onclick="ctNewFolder()">+ Dossier</button>'
+      + '<label class="btn btn-primary" style="padding:6px 14px;cursor:pointer">⬆ Déposer<input type="file" multiple style="display:none" onchange="ctUpload(this.files);this.value=\'\'"></label>' : '')
+    + '</div></div>';
+  if (ct.q && ct.q.length >= 2) html += '<div id="ct-search-res"><div class="skeleton-card" style="height:80px"></div></div>';
+  else {
+    if (!ct.folders.length && !ct.files.length) {
+      html += '<div class="ct-empty"><div style="font-size:40px">📂</div><div style="font-weight:700;margin:6px 0">Bibliothèque vide</div>'
+        + (admin ? '<div style="color:var(--text-tertiary);font-size:13px;margin-bottom:12px">Crée l\'arborescence standard (Insta, Reveal, MyM, OF, TikTok, Telegram, Script, Contrat…) ou tes propres dossiers.</div><button class="btn btn-primary" onclick="ctTemplate()">Créer l\'arborescence standard</button>' : '<div style="color:var(--text-tertiary);font-size:13px">Rien pour l\'instant.</div>') + '</div>';
+    }
+    if (subs.length) html += '<div class="ct-grid ct-folders">' + subs.map(function(f) {
+      var n = ctCountDeep(f.id);
+      return '<div class="ct-folder" onclick="ctOpen(' + f.id + ')" ' + (w ? 'ondragover="ctDragOver(event,this)" ondragleave="this.classList.remove(\'ct-over\')" ondrop="ctDropOn(event,' + f.id + ',this)"' : '') + '>'
+        + '<span class="ct-ficon">' + (f.private ? '🔒' : '📁') + '</span><span class="ct-fname">' + ctEsc(f.name) + '<span class="ct-fmeta">' + (n ? n + ' fichier' + (n > 1 ? 's' : '') : 'vide') + '</span></span>'
+        + (w ? '<button class="ct-more" title="Options" onclick="event.stopPropagation();ctFolderMenu(' + f.id + ')">⋯</button>' : '') + '</div>';
+    }).join('') + '</div>';
+    if (ct.files.length) html += ctFilesHtml(ct.files);
+    else if (ct.folder && !subs.length) html += '<div class="ct-empty" style="padding:30px"><div style="color:var(--text-tertiary)">Dossier vide' + (w ? ' : glisse tes photos et vidéos ici ou clique sur « Déposer »' : '') + '</div></div>';
+  }
+  html += '<div id="ct-selbar"></div>';
+  el.innerHTML = html;
+  if (ct.q && ct.q.length >= 2) ctRunSearch();
+  ctSelBar();
+}
+function ctFilesHtml(files, showPath) {
+  ct.view = files;
+  return '<div class="ct-grid ct-files">' + files.map(function(f, i) {
+    var k = ctKind(f.mime);
+    var thumb = k === 'image' ? '<img loading="lazy" src="' + ctRaw(f.id) + '" alt="">'
+      : k === 'video' ? '<video preload="metadata" muted playsinline src="' + ctRaw(f.id) + '#t=0.5"></video><span class="ct-play">▶</span>'
+      : '<span class="ct-doc">' + ctIcon(k) + '</span>';
+    var path = showPath ? ctPath(f.folder_id).map(function(x) { return x.name; }).join(' › ') : '';
+    return '<div class="ct-file' + (ct.sel[f.id] ? ' sel' : '') + '" data-id="' + f.id + '" draggable="' + (ct.me.write ? 'true' : 'false') + '" ondragstart="ctDragStart(event,' + f.id + ')" onclick="ctFileClick(event,' + i + ')">'
+      + '<div class="ct-thumb">' + thumb + '<label class="ct-check" onclick="event.stopPropagation()"><input type="checkbox"' + (ct.sel[f.id] ? ' checked' : '') + ' onchange="ctToggle(' + f.id + ',this.checked)"></label></div>'
+      + '<div class="ct-fn" title="' + ctEsc(f.filename) + '">' + ctEsc(f.filename) + '</div>'
+      + '<div class="ct-fmeta">' + ctSize(f.size) + ' · ' + new Date(f.created_at).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' }) + (f.uploaded_by_name ? ' · ' + ctEsc(f.uploaded_by_name) : '') + (path ? '<br>📁 ' + ctEsc(path) : '') + '</div></div>';
+  }).join('') + '</div>';
+}
+var ctSearchT = null;
+function ctSearch(v) {
+  ct.q = v; clearTimeout(ctSearchT);
+  ctSearchT = setTimeout(function() {
+    var pos = document.getElementById('ct-q'); var caret = pos ? pos.selectionStart : null;
+    ctRenderMain();
+    var n = document.getElementById('ct-q'); if (n) { n.focus(); if (caret != null) n.setSelectionRange(caret, caret); }
+  }, 250);
+}
+function ctRunSearch() {
+  ctApi('GET', '/search?model_id=' + ct.model + '&q=' + encodeURIComponent(ct.q)).then(function(rows) {
+    var el = document.getElementById('ct-search-res'); if (!el) return;
+    el.innerHTML = rows.length ? '<div style="font-size:12px;color:var(--text-tertiary);margin-bottom:8px">' + rows.length + ' résultat(s)</div>' + ctFilesHtml(rows, true) : '<div class="ct-empty" style="padding:30px">Aucun fichier ne contient « ' + ctEsc(ct.q) + ' »</div>';
+  });
+}
+
+// ---------- sélection ----------
+function ctToggle(id, on) { if (on) ct.sel[id] = true; else delete ct.sel[id]; var el = document.querySelector('.ct-file[data-id="' + id + '"]'); if (el) el.classList.toggle('sel', !!on); ctSelBar(); }
+function ctSelIds() { return Object.keys(ct.sel).map(Number); }
+function ctSelBar() {
+  var el = document.getElementById('ct-selbar'); if (!el) return;
+  var ids = ctSelIds();
+  el.innerHTML = ids.length ? '<div class="ct-selbar"><b>' + ids.length + ' sélectionné' + (ids.length > 1 ? 's' : '') + '</b>'
+    + (ct.me.write ? '<button class="btn btn-secondary" onclick="ctMovePick()">Déplacer vers…</button>' : '')
+    + '<button class="btn btn-secondary" onclick="ctDownloadSel()">⬇ Télécharger</button>'
+    + (ct.me.write ? '<button class="btn btn-secondary" style="color:var(--accent-red)" onclick="ctDeleteSel()">Supprimer</button>' : '')
+    + '<button class="btn btn-ghost" onclick="ct.sel={};ctRenderMain()">✕</button></div>' : '';
+}
+function ctFileClick(e, i) {
+  var f = ct.view[i]; if (!f) return;
+  if (e.metaKey || e.ctrlKey || e.shiftKey || ctSelIds().length) { ctToggle(f.id, !ct.sel[f.id]); var cb = document.querySelector('.ct-file[data-id="' + f.id + '"] input'); if (cb) cb.checked = !!ct.sel[f.id]; return; }
+  ctPreview(i);
+}
+function ctDownloadSel() {
+  ctSelIds().forEach(function(id, i) { setTimeout(function() { var a = document.createElement('a'); a.href = ctRaw(id, 1); document.body.appendChild(a); a.click(); a.remove(); }, i * 400); });
+  if (ctSelIds().length > 1) ctToast('Si Chrome demande « télécharger plusieurs fichiers », clique sur Autoriser', 'info');
+}
+function ctDeleteSel() {
+  var ids = ctSelIds(); if (!ids.length || !confirm('Supprimer ' + ids.length + ' fichier(s) ? C\'est définitif.')) return;
+  ctApi('POST', '/files/delete', { ids: ids }).then(function() { ctToast('Supprimé', 'success'); ctRefresh(); }).catch(function(e) { ctToast(e.message, 'error'); });
+}
+function ctRefresh() { ctApi('GET', '/models').then(function(r) { ct.models = r; ctRenderSide(); }); return ctOpenModel(ct.model, ct.folder); }
+
+// ---------- glisser-déposer entre dossiers ----------
+function ctDragStart(e, id) {
+  if (!ct.sel[id]) { ct.sel = {}; ct.sel[id] = true; }
+  e.dataTransfer.setData('text/ct-files', JSON.stringify(ctSelIds()));
+  e.dataTransfer.effectAllowed = 'move';
+}
+function ctDragOver(e, el) { if (Array.prototype.indexOf.call(e.dataTransfer.types || [], 'text/ct-files') < 0 && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') < 0) return; e.preventDefault(); e.stopPropagation(); el.classList.add('ct-over'); }
+function ctDropOn(e, folderId, el) {
+  e.preventDefault(); e.stopPropagation(); el.classList.remove('ct-over');
+  document.getElementById('ct-main').classList.remove('ct-drop');
+  var raw = e.dataTransfer.getData('text/ct-files');
+  if (raw) return ctMove(JSON.parse(raw), folderId);
+  if (e.dataTransfer.files && e.dataTransfer.files.length) ctUpload(e.dataTransfer.files, folderId);
+}
+function ctMove(ids, folderId) {
+  return ctApi('PUT', '/files/move', { ids: ids, folder_id: folderId }).then(function() {
+    var f = ctFolder(folderId); ctToast(ids.length + ' fichier(s) rangé(s) dans « ' + (f ? f.name : ctModelName()) + ' »', 'success'); ctRefresh();
+  }).catch(function(e) { ctToast(e.message, 'error'); });
+}
+function ctMovePick() {
+  var ids = ctSelIds();
+  var opts = function(pid, depth) { return ctChildren(pid).map(function(f) { return '<option value="' + f.id + '">' + '  '.repeat(depth) + (f.private ? '🔒 ' : '📁 ') + ctEsc(f.name) + '</option>' + opts(f.id, depth + 1); }).join(''); };
+  ctModal('Déplacer ' + ids.length + ' fichier(s)', '<div class="form-group"><label class="form-label">Vers le dossier</label><select class="form-input" id="ct-move-to" size="12" style="height:auto"><option value="">📂 ' + ctEsc(ctModelName()) + ' (racine)</option>' + opts(null, 1) + '</select></div>',
+    '<button class="btn btn-primary" onclick="var v=document.getElementById(\'ct-move-to\').value;ctCloseModal();ctMove(ctSelIds(), v ? Number(v) : null)">Déplacer</button>');
+}
+
+// ---------- dossiers ----------
+function ctNewFolder() {
+  ctModal('Nouveau dossier', '<div class="form-group"><label class="form-label">Nom</label><input class="form-input" id="ct-fn" placeholder="Ex. Script Pyjama" onkeydown="if(event.key===\'Enter\')ctSaveFolder()"></div>'
+    + (ct.me.admin ? '<label style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" id="ct-fp"> 🔒 Privé (admins et modèle seulement : contrats, papiers…)</label>' : ''),
+    '<button class="btn btn-primary" onclick="ctSaveFolder()">Créer</button>');
+  setTimeout(function() { var i = document.getElementById('ct-fn'); if (i) i.focus(); }, 50);
+}
+function ctSaveFolder() {
+  var p = document.getElementById('ct-fp');
+  ctApi('POST', '/folders', { model_id: ct.model, parent_id: ct.folder, name: document.getElementById('ct-fn').value, private: p ? p.checked : false })
+    .then(function() { ctCloseModal(); ctRefresh(); }).catch(function(e) { ctToast(e.message, 'error'); });
+}
+function ctFolderMenu(id) {
+  var f = ctFolder(id); if (!f) return;
+  var admin = ct.me.admin;
+  ctModal('📁 ' + ctEsc(f.name),
+    '<div class="form-group"><label class="form-label">Nom</label><input class="form-input" id="ct-rn" value="' + ctEsc(f.name) + '"></div>'
+    + (admin ? '<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-bottom:10px"><input type="checkbox" id="ct-rp"' + (f.private ? ' checked' : '') + '> 🔒 Privé (admins et modèle seulement)</label>' : ''),
+    (admin ? '<button class="btn btn-ghost" style="color:var(--accent-red);margin-right:auto" onclick="ctDeleteFolder(' + id + ')">Supprimer</button>' : '')
+    + '<button class="btn btn-primary" onclick="ctSaveFolderEdit(' + id + ')">Enregistrer</button>');
+}
+function ctSaveFolderEdit(id) {
+  var b = { name: document.getElementById('ct-rn').value }, p = document.getElementById('ct-rp');
+  if (p) b.private = p.checked;
+  ctApi('PUT', '/folders/' + id, b).then(function() { ctCloseModal(); ctRefresh(); }).catch(function(e) { ctToast(e.message, 'error'); });
+}
+function ctDeleteFolder(id) {
+  var n = ctCountDeep(id), f = ctFolder(id);
+  if (!confirm('Supprimer le dossier « ' + f.name + ' »' + (n ? ' et ses ' + n + ' fichier(s)' : '') + ' ? C\'est définitif.')) return;
+  ctApi('DELETE', '/folders/' + id).then(function() { ctCloseModal(); ctToast('Dossier supprimé', 'success'); if (ct.folder === id || ctPath(ct.folder).some(function(x) { return x.id === id; })) ct.folder = f.parent_id || null; ctRefresh(); })
+    .catch(function(e) { ctToast(e.message, 'error'); });
+}
+function ctTemplate() {
+  ctApi('POST', '/models/' + ct.model + '/template').then(function(r) { ctToast(r.created + ' dossiers créés', 'success'); ctRefresh(); }).catch(function(e) { ctToast(e.message, 'error'); });
+}
+
+// ---------- envoi des fichiers ----------
+function ctUpload(fileList, folderId) {
+  var files = Array.prototype.slice.call(fileList || []);
+  if (!files.length) return;
+  var model = ct.model, folder = folderId !== undefined ? folderId : ct.folder;
+  var items = files.map(function(f) { return { file: f, pct: 0, state: 'wait', model: model, folder: folder }; });
+  ct.uploads = ct.uploads.filter(function(u) { return u.state !== 'done'; }).concat(items);
+  ctPaintUploads();
+  var queue = items.slice(), done = [], running = 0;
+  return new Promise(function(resolve) {
+    var next = function() {
+      if (!queue.length && !running) return finish();
+      while (running < 3 && queue.length) {
+        var it = queue.shift(); running++;
+        ctSendOne(it).then(function(d) { done.push(d); }, function() {}).then(function() { running--; next(); });
+      }
+    };
+    var finish = function() {
+      if (!done.length) { ctPaintUploads(); return resolve(); }
+      ctApi('POST', '/files', { model_id: model, folder_id: folder, files: done }).then(function() {
+        ctToast(done.length + ' fichier(s) déposé(s)', 'success');
+        if (ct.model === model) ctRefresh();
+      }).catch(function(e) { ctToast(e.message, 'error'); }).then(function() { setTimeout(function() { ct.uploads = ct.uploads.filter(function(u) { return u.state !== 'done'; }); ctPaintUploads(); }, 4000); resolve(); });
+    };
+    next();
+  });
+}
+function ctSendOne(it) {
+  var f = it.file; it.state = 'run'; ctPaintUploads();
+  return ctApi('POST', '/upload-url', { model_id: it.model, folder_id: it.folder, filename: f.name, mime: f.type, size: f.size }).then(function(u) {
+    return new Promise(function(res, rej) {
+      var x = new XMLHttpRequest();
+      x.open('PUT', u.url);
+      if (u.mode === 'local') x.withCredentials = true;
+      x.setRequestHeader('Content-Type', u.mode === 'local' ? 'application/octet-stream' : (f.type || 'application/octet-stream'));
+      x.upload.onprogress = function(e) { if (e.lengthComputable) { it.pct = Math.round(e.loaded / e.total * 100); ctPaintUploads(true); } };
+      x.onload = function() { x.status < 300 ? res() : rej(new Error('refusé (' + x.status + ')')); };
+      x.onerror = function() { rej(new Error('connexion coupée')); };
+      x.send(f);
+    }).then(function() { it.state = 'done'; it.pct = 100; ctPaintUploads(); return { key: u.key, filename: f.name, mime: f.type, size: f.size }; });
+  }).catch(function(e) { it.state = 'error'; it.err = e.message; ctPaintUploads(); throw e; });
+}
+var ctPaintT = null;
+function ctPaintUploads(throttle) {
+  if (throttle) { if (ctPaintT) return; ctPaintT = setTimeout(function() { ctPaintT = null; ctPaintUploads(); }, 200); return; }
+  var el = document.getElementById('ct-uploads'); if (!el) return;
+  var list = ct.uploads;
+  if (!list.length) { el.innerHTML = ''; return; }
+  var ok = list.filter(function(u) { return u.state === 'done'; }).length;
+  el.innerHTML = '<div class="ct-up"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b>Envoi ' + ok + ' / ' + list.length + '</b>'
+    + '<button class="btn btn-ghost" style="padding:0 6px" onclick="ct.uploads=ct.uploads.filter(function(u){return u.state===\'run\'||u.state===\'wait\'});ctPaintUploads()">✕</button></div>'
+    + list.slice(-8).map(function(u) {
+      return '<div class="ct-up-row"><span class="ct-up-name">' + ctEsc(u.file.name) + '</span><span style="font-size:11px;color:' + (u.state === 'error' ? 'var(--accent-red)' : 'var(--text-tertiary)') + '">' + (u.state === 'error' ? '⚠️ ' + ctEsc(u.err) : u.state === 'done' ? '✓' : u.pct + ' %') + '</span>'
+        + '<div class="ct-up-bar"><i style="width:' + u.pct + '%;' + (u.state === 'error' ? 'background:var(--accent-red)' : '') + '"></i></div></div>';
+    }).join('') + (list.some(function(u) { return u.state === 'run' || u.state === 'wait'; }) ? '<div style="font-size:11px;color:var(--text-tertiary);margin-top:4px">Garde cette page ouverte pendant l\'envoi</div>' : '') + '</div>';
+}
+window.addEventListener('beforeunload', function(e) { if (ct.uploads.some(function(u) { return u.state === 'run' || u.state === 'wait'; })) { e.preventDefault(); e.returnValue = ''; } });
+
+// ---------- aperçu ----------
+function ctPreview(i) {
+  var f = ct.view[i]; if (!f) return;
+  var k = ctKind(f.mime);
+  var body = k === 'image' ? '<img src="' + ctRaw(f.id) + '" class="ct-pv-media">'
+    : k === 'video' ? '<video src="' + ctRaw(f.id) + '" class="ct-pv-media" controls autoplay playsinline></video>'
+    : k === 'audio' ? '<audio src="' + ctRaw(f.id) + '" controls autoplay style="width:100%"></audio>'
+    : k === 'pdf' ? '<iframe src="' + ctRaw(f.id) + '" style="width:100%;height:70vh;border:0;border-radius:8px;background:#fff"></iframe>'
+    : '<div style="padding:40px;text-align:center;font-size:48px">' + ctIcon(k) + '<div style="font-size:13px;color:var(--text-tertiary);margin-top:8px">Pas d\'aperçu pour ce type de fichier : télécharge-le</div></div>';
+  ctCloseModal();
+  var d = document.createElement('div');
+  d.id = 'ct-modal'; d.className = 'ct-pv';
+  d.innerHTML = '<div class="ct-pv-bar"><span class="ct-pv-title">' + ctEsc(f.filename) + ' <span style="opacity:.6;font-size:12px">' + ctSize(f.size) + '</span></span>'
+    + (ct.me.write ? '<button class="btn btn-ghost" onclick="ctRename(' + i + ')">✎ Renommer</button>' : '')
+    + '<a class="btn btn-secondary" href="' + ctRaw(f.id, 1) + '" style="text-decoration:none">⬇ Télécharger</a>'
+    + '<button class="btn btn-ghost" onclick="ctCloseModal()">✕</button></div>'
+    + '<div class="ct-pv-body">' + (i > 0 ? '<button class="ct-pv-nav" style="left:8px" onclick="ctPreview(' + (i - 1) + ')">‹</button>' : '') + body
+    + (i < ct.view.length - 1 ? '<button class="ct-pv-nav" style="right:8px" onclick="ctPreview(' + (i + 1) + ')">›</button>' : '') + '</div>';
+  d.addEventListener('click', function(e) { if (e.target === d || e.target.classList.contains('ct-pv-body')) ctCloseModal(); });
+  document.body.appendChild(d);
+  ct.pvIndex = i;
+}
+document.addEventListener('keydown', function(e) {
+  var m = document.getElementById('ct-modal');
+  if (!m) return;
+  if (e.key === 'Escape') ctCloseModal();
+  if (m.classList.contains('ct-pv') && document.activeElement.tagName !== 'INPUT') {
+    if (e.key === 'ArrowLeft' && ct.pvIndex > 0) ctPreview(ct.pvIndex - 1);
+    if (e.key === 'ArrowRight' && ct.pvIndex < ct.view.length - 1) ctPreview(ct.pvIndex + 1);
+  }
+});
+function ctRename(i) {
+  var f = ct.view[i]; var n = prompt('Nouveau nom', f.filename); if (!n || n === f.filename) return;
+  ctApi('PUT', '/files/' + f.id, { filename: n }).then(function() { f.filename = n; ctPreview(i); ctRefresh(); }).catch(function(e) { ctToast(e.message, 'error'); });
+}
+
+// ---------- comptes des modèles ----------
+function ctModelUsers() {
+  ctApi('GET', '/model-users').then(function(users) {
+    ctModal('Comptes des modèles', users.length ? '<div style="font-size:13px;color:var(--text-tertiary);margin-bottom:10px">Relie le compte CRM de chaque modèle à sa fiche : elle verra et remplira seulement sa bibliothèque.</div>'
+      + users.map(function(u) {
+        var mine = (u.models || []).map(Number);
+        return '<div style="display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border-default, rgba(255,255,255,.06))"><div style="flex:1"><b>' + ctEsc(u.display_name || u.username) + '</b><div style="font-size:11px;color:var(--text-tertiary)">@' + ctEsc(u.username) + '</div></div>'
+          + '<select class="form-input" style="max-width:200px" onchange="ctLinkUser(' + u.id + ',this.value)"><option value="">— pas reliée —</option>' + ct.models.map(function(m) { return '<option value="' + m.id + '"' + (mine.indexOf(m.id) >= 0 ? ' selected' : '') + '>' + ctEsc(m.name) + '</option>'; }).join('') + '</select></div>';
+      }).join('')
+      : '<div style="color:var(--text-tertiary);font-size:13px">Aucun compte avec le rôle « Modèle ». Crée-les dans Paramètres > Équipe, puis reviens ici pour les relier.</div>',
+      '<button class="btn btn-primary" onclick="ctCloseModal()">Fermer</button>');
+  }).catch(function(e) { ctToast(e.message, 'error'); });
+}
+function ctLinkUser(uid, mid) {
+  ctApi('PUT', '/model-users/' + uid, { models: mid ? [Number(mid)] : [] }).then(function() { ctToast('Compte relié', 'success'); }).catch(function(e) { ctToast(e.message, 'error'); });
+}
+
+function ctModal(title, body, actions) {
+  ctCloseModal();
+  var d = document.createElement('div');
+  d.id = 'ct-modal';
+  d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:2000;display:flex;align-items:center;justify-content:center;padding:16px';
+  d.innerHTML = '<div class="panel" style="width:100%;max-width:480px;max-height:90vh;overflow:auto;padding:20px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px"><div style="font-weight:700;font-size:16px">' + title + '</div><button class="btn btn-ghost" style="padding:2px 8px" onclick="ctCloseModal()">✕</button></div>'
+    + body + '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">' + actions + '</div></div>';
+  d.addEventListener('click', function(e) { if (e.target === d) ctCloseModal(); });
+  document.body.appendChild(d);
+}
+function ctCloseModal() { var m = document.getElementById('ct-modal'); if (m) { m.querySelectorAll('video,audio').forEach(function(v) { v.pause(); }); m.remove(); } }
