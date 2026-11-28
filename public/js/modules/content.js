@@ -62,11 +62,12 @@ function ctRenderSide() {
     + '<select class="form-input ct-side-select" onchange="ctOpenModel(Number(this.value))">' + ct.models.map(function(m) { return '<option value="' + m.id + '"' + (m.id === ct.model ? ' selected' : '') + '>' + ctEsc(m.name) + '</option>'; }).join('') + '</select>'
     + '<div class="ct-side-list">' + ct.models.map(function(m) {
       return '<button class="ct-model' + (m.id === ct.model ? ' active' : '') + '" onclick="ctOpenModel(' + m.id + ')">'
-        + (typeof modelAvatarHtml === 'function' ? modelAvatarHtml(m, 28, false) : '')
+        + (typeof modelAvatarHtml === 'function' ? modelAvatarHtml(m, 34, !!(ct.me && ct.me.admin && !m.photo_url && !m.reveal_avatar_url)) : '')
         + '<span style="flex:1;min-width:0;text-align:left"><span style="display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + ctEsc(m.name) + '</span>'
         + '<span style="font-size:11px;color:var(--text-tertiary)">' + (m.files ? m.files + ' fichier' + (m.files > 1 ? 's' : '') + ' · ' + ctSize(m.bytes) : 'vide') + '</span></span></button>';
     }).join('') + '</div>'
-    + (ct.me && ct.me.admin ? '<button class="btn btn-ghost" style="width:100%;margin-top:10px;font-size:12px" onclick="ctModelUsers()">👤 Comptes des modèles</button>' : '');
+    + (ct.me && ct.me.admin ? '<button class="btn btn-ghost" style="width:100%;margin-top:10px;font-size:12px" onclick="ctImportDrive()">📥 Dossiers du Drive</button>'
+      + '<button class="btn btn-ghost" style="width:100%;font-size:12px" onclick="ctModelUsers()">👤 Comptes des modèles</button>' : '');
 }
 function ctOpenModel(id, folderId) {
   if (ct.model !== id) { ct.folder = null; folderId = null; }
@@ -108,7 +109,7 @@ function ctRenderMain() {
   else {
     if (!ct.folders.length && !ct.files.length) {
       html += '<div class="ct-empty"><div style="font-size:40px">📂</div><div style="font-weight:700;margin:6px 0">Bibliothèque vide</div>'
-        + (admin ? '<div style="color:var(--text-tertiary);font-size:13px;margin-bottom:12px">Crée l\'arborescence standard (Insta, Reveal, MyM, OF, TikTok, Telegram, Script, Contrat…) ou tes propres dossiers.</div><button class="btn btn-primary" onclick="ctTemplate()">Créer l\'arborescence standard</button>' : '<div style="color:var(--text-tertiary);font-size:13px">Rien pour l\'instant.</div>') + '</div>';
+        + (admin ? '<div style="color:var(--text-tertiary);font-size:13px;margin-bottom:12px">Crée l\'arborescence standard (Insta, Reveal, MyM, OF, TikTok, Telegram, Script, Contrat…) ou tes propres dossiers.</div><button class="btn btn-primary" onclick="ctImportDrive()">📥 Recréer les dossiers du Drive</button> <button class="btn btn-secondary" onclick="ctTemplate()">Arborescence standard</button>' : '<div style="color:var(--text-tertiary);font-size:13px">Rien pour l\'instant.</div>') + '</div>';
     }
     if (subs.length) html += '<div class="ct-grid ct-folders">' + subs.map(function(f) {
       var n = ctCountDeep(f.id);
@@ -244,6 +245,14 @@ function ctDeleteFolder(id) {
   if (!confirm('Supprimer le dossier « ' + f.name + ' »' + (n ? ' et ses ' + n + ' fichier(s)' : '') + ' ? C\'est définitif.')) return;
   ctApi('DELETE', '/folders/' + id).then(function() { ctCloseModal(); ctToast('Dossier supprimé', 'success'); if (ct.folder === id || ctPath(ct.folder).some(function(x) { return x.id === id; })) ct.folder = f.parent_id || null; ctRefresh(); })
     .catch(function(e) { ctToast(e.message, 'error'); });
+}
+function ctImportDrive() {
+  if (!confirm('Recréer dans le CRM les dossiers des modèles tels qu\'ils sont sur le Google Drive (dossiers seulement, sans les fichiers) ? Les dossiers déjà présents sont gardés.')) return;
+  ctApi('POST', '/import-drive').then(function(r) {
+    var tot = r.done.reduce(function(s, d) { return s + d.created; }, 0);
+    ctToast(tot + ' dossier(s) créé(s) : ' + r.done.map(function(d) { return d.model + ' (' + d.created + ')'; }).join(', ') + (r.missing.length ? ' · pas dans le CRM : ' + r.missing.join(', ') : ''), 'success');
+    ctRefresh();
+  }).catch(function(e) { ctToast(e.message, 'error'); });
 }
 function ctTemplate() {
   ctApi('POST', '/models/' + ct.model + '/template').then(function(r) { ctToast(r.created + ' dossiers créés', 'success'); ctRefresh(); }).catch(function(e) { ctToast(e.message, 'error'); });
