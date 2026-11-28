@@ -86,7 +86,8 @@ router.get('/me', wrap(async (req, res) => {
 router.get('/models', wrap(async (req, res) => {
   const c = await ctx(req);
   const { rows } = await pool.query(
-    `SELECT m.id, m.name,
+    `SELECT m.id, m.name, m.photo_url,
+       (SELECT rm.avatar_url FROM reveal_models rm WHERE rm.crm_model_id = m.id AND rm.avatar_url IS NOT NULL LIMIT 1) AS reveal_avatar_url,
        (SELECT COUNT(*)::int FROM content_files f WHERE f.model_id = m.id) AS files,
        (SELECT COALESCE(SUM(size), 0)::bigint FROM content_files f WHERE f.model_id = m.id) AS bytes,
        (SELECT MAX(created_at) FROM content_files f WHERE f.model_id = m.id) AS last_upload,
@@ -139,6 +140,46 @@ router.post('/models/:mid/template', wrap(async (req, res) => {
   };
   await make(TEMPLATE, null);
   res.json({ ok: true, created });
+}));
+
+// recrée l'arborescence des dossiers « Models X » du Google Drive (dossiers seulement, sans les fichiers)
+const DRIVE = require('../db/drive-structure.json');
+const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+async function makeTree(req, modelId, items) {
+  const existing = (await pool.query('SELECT id, parent_id, name FROM content_folders WHERE model_id = $1', [modelId])).rows;
+  let created = 0;
+  const walk = async (list, parent) => {
+    let pos = 0;
+    for (const n of list) {
+      let f = existing.find(r => (r.parent_id || null) === (parent || null) && norm(r.name) === norm(n.name));
+      if (!f) {
+        f = (await pool.query(`INSERT INTO content_folders (agency_id, model_id, parent_id, name, private, position, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id, parent_id, name`,
+          [req.agencyId, modelId, parent || null, n.name.slice(0, 120), !!n.private, pos, req.user.id])).rows[0];
+        existing.push(f); created++;
+      }
+      pos++;
+      if (n.children) await walk(n.children, f.id);
+    }
+  };
+  await walk(items, null);
+  return created;
+}
+router.get('/drive-structure', wrap(async (req, res) => {
+  const c = await ctx(req);
+  if (!c.admin) throw fail(403, 'Réservé aux admins');
+  res.json(Object.keys(DRIVE));
+}));
+router.post('/import-drive', wrap(async (req, res) => {
+  const c = await ctx(req);
+  if (!c.admin) throw fail(403, 'Réservé aux admins');
+  const { rows: models } = await pool.query(
+    `SELECT id, name FROM models WHERE (agency_id = $1 OR agency_id IS NULL) AND ($2::int[] IS NULL OR id = ANY($2::int[]))`, [req.agencyId, c.models]);
+  const done = [];
+  for (const m of models) {
+    const key = Object.keys(DRIVE).find(k => norm(k) === norm(m.name));
+    if (key) done.push({ model: m.name, created: await makeTree(req, m.id, DRIVE[key]) });
+  }
+  res.json({ ok: true, done, missing: Object.keys(DRIVE).filter(k => !models.some(m => norm(m.name) === norm(k))) });
 }));
 
 // ---------- dossiers ----------

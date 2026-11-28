@@ -1,0 +1,414 @@
+{
+ "Mila": [
+  {
+   "name": "Contrat / Fiche perso",
+   "private": true
+  },
+  {
+   "name": "Fiscalité / Camille",
+   "private": true,
+   "children": [
+    {
+     "name": "BANQUE / Shine",
+     "children": [
+      {
+       "name": "Factures",
+       "children": [
+        {
+         "name": "Aout ✅"
+        },
+        {
+         "name": "Juillet ✅"
+        },
+        {
+         "name": "Juin ✅"
+        },
+        {
+         "name": "Novembre ❌"
+        },
+        {
+         "name": "Octobre ❌"
+        },
+        {
+         "name": "Septembre ✅"
+        }
+       ]
+      },
+      {
+       "name": "RIB SHINE"
+      }
+     ]
+    },
+    {
+     "name": "CNI / PASSEPORT / VITALE",
+     "children": [
+      {
+       "name": "Camille Briand - Cervantes"
+      },
+      {
+       "name": "Thibault Laporte"
+      }
+     ]
+    },
+    {
+     "name": "Holding"
+    },
+    {
+     "name": "Identifiants / MDP"
+    },
+    {
+     "name": "Justificatif de domicile"
+    },
+    {
+     "name": "Nice Domiciliation",
+     "children": [
+      {
+       "name": "Contrat Domiciliation"
+      },
+      {
+       "name": "Courrier",
+       "children": [
+        {
+         "name": "1/09/2026"
+        },
+        {
+         "name": "18/11/2026"
+        }
+       ]
+      },
+      {
+       "name": "Factures",
+       "children": [
+        {
+         "name": "Facture Aout ❌"
+        },
+        {
+         "name": "Facture Juin / Juillet ❌"
+        },
+        {
+         "name": "Facture Novembre ❌"
+        },
+        {
+         "name": "Facture Octobre ✅"
+        },
+        {
+         "name": "Facture Septembre ❌"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Insta",
+   "children": [
+    {
+     "name": "Post"
+    },
+    {
+     "name": "Reels"
+    },
+    {
+     "name": "Story"
+    }
+   ]
+  },
+  {
+   "name": "Mym",
+   "children": [
+    {
+     "name": "Feed"
+    }
+   ]
+  },
+  {
+   "name": "OF",
+   "children": [
+    {
+     "name": "Sextape"
+    }
+   ]
+  },
+  {
+   "name": "Photo de profil"
+  },
+  {
+   "name": "Planning"
+  },
+  {
+   "name": "Reveal",
+   "children": [
+    {
+     "name": "Banniere"
+    },
+    {
+     "name": "Post",
+     "children": [
+      {
+       "name": "Déja utilisé"
+      },
+      {
+       "name": "Nouveaux"
+      }
+     ]
+    },
+    {
+     "name": "Reels",
+     "children": [
+      {
+       "name": "Déja utilisé"
+      },
+      {
+       "name": "Nouveaux"
+      }
+     ]
+    },
+    {
+     "name": "Story",
+     "children": [
+      {
+       "name": "Déja utilisé"
+      },
+      {
+       "name": "Nouveaux"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Script",
+   "children": [
+    {
+     "name": "A faire",
+     "children": [
+      {
+       "name": "Script Mym ✅"
+      },
+      {
+       "name": "Script Reveal 1 ✅"
+      },
+      {
+       "name": "Script Reveal 2"
+      }
+     ]
+    },
+    {
+     "name": "Déja Fait"
+    },
+    {
+     "name": "Tram Script"
+    }
+   ]
+  },
+  {
+   "name": "SOP"
+  },
+  {
+   "name": "Stats Aquisition"
+  },
+  {
+   "name": "Telegram"
+  },
+  {
+   "name": "Tiktok"
+  },
+  {
+   "name": "TRACKING /LOG"
+  },
+  {
+   "name": "Welcome DM"
+  }
+ ],
+ "Adèle": [
+  {
+   "name": "Content Insta",
+   "children": [
+    {
+     "name": "Déja Used"
+    }
+   ]
+  },
+  {
+   "name": "Content OF",
+   "children": [
+    {
+     "name": "27/04/2026",
+     "children": [
+      {
+       "name": "Script Bannière"
+      },
+      {
+       "name": "Script Netlix"
+      },
+      {
+       "name": "Script Trop chaud pour dormir"
+      },
+      {
+       "name": "Script Vocaux"
+      }
+     ]
+    },
+    {
+     "name": "Déja Used"
+    }
+   ]
+  },
+  {
+   "name": "Content Tiktok",
+   "children": [
+    {
+     "name": "Déja used"
+    }
+   ]
+  },
+  {
+   "name": "Contrat",
+   "private": true
+  },
+  {
+   "name": "Fiche Personal",
+   "private": true
+  },
+  {
+   "name": "Résumé de Call"
+  },
+  {
+   "name": "Script",
+   "children": [
+    {
+     "name": "Exemples"
+    },
+    {
+     "name": "Script Bannière"
+    },
+    {
+     "name": "Script Netlix",
+     "children": [
+      {
+       "name": "Script"
+      }
+     ]
+    },
+    {
+     "name": "Script Trop chaud pour dormir"
+    },
+    {
+     "name": "Script Vocaux"
+    }
+   ]
+  },
+  {
+   "name": "SOP"
+  },
+  {
+   "name": "Tracklinks"
+  }
+ ],
+ "Candice": [
+  {
+   "name": "Contrat / Fiche Modele",
+   "private": true
+  },
+  {
+   "name": "Insta",
+   "children": [
+    {
+     "name": "Post"
+    },
+    {
+     "name": "Reels"
+    },
+    {
+     "name": "Story"
+    }
+   ]
+  },
+  {
+   "name": "Mym",
+   "children": [
+    {
+     "name": "Post"
+    },
+    {
+     "name": "Story"
+    }
+   ]
+  },
+  {
+   "name": "Photo de profil"
+  },
+  {
+   "name": "Planning"
+  },
+  {
+   "name": "Reveal",
+   "children": [
+    {
+     "name": "Banniere"
+    },
+    {
+     "name": "Post"
+    },
+    {
+     "name": "Reels"
+    },
+    {
+     "name": "Story"
+    }
+   ]
+  },
+  {
+   "name": "Script",
+   "children": [
+    {
+     "name": "A faire",
+     "children": [
+      {
+       "name": "Script Pyjama"
+      },
+      {
+       "name": "Script Tenue mignonne"
+      }
+     ]
+    },
+    {
+     "name": "Déja fait",
+     "children": [
+      {
+       "name": "Script Douche"
+      },
+      {
+       "name": "Script Lingerie rouge"
+      }
+     ]
+    },
+    {
+     "name": "Hors script"
+    },
+    {
+     "name": "script document"
+    }
+   ]
+  },
+  {
+   "name": "SOP"
+  },
+  {
+   "name": "STATS AQUISITION"
+  },
+  {
+   "name": "Tiktok"
+  },
+  {
+   "name": "TRACKING / LOG"
+  },
+  {
+   "name": "Télégram"
+  },
+  {
+   "name": "Vidéo de bienvenue"
+  }
+ ]
+}

@@ -60,6 +60,7 @@ function uploadModelAvatar(modelId, file) {
           var m = allModels.find(function(x) { return x.id === modelId; });
           if (m) m.photo_url = data;
           renderModels();
+          if (typeof ct !== 'undefined' && ct.models && ct.models.length) ctLoadModels();
           showToast('Photo mise à jour', 'success');
         })
         .catch(function(e) { showToast(e.message, 'error'); });
