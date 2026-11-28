@@ -89,6 +89,9 @@ const RULES = [
   // Stats Telegram / Wysper (lecture, filtrée sur leurs modèles par les routes)
   ['GET', /^\/api\/wysper\/(status|overview|daily-by-model|accounts|sales|team|tracking)$/, OK],
 
+  // Contenu (les routes vérifient la modèle elles-mêmes)
+  ['GET|POST|PUT|DELETE', /^\/api\/content\//, OK],
+
   // SFS (les routes filtrent et vérifient la modèle elles-mêmes)
   ['GET|POST|PUT|DELETE', /^\/api\/sfs\//, OK],
 
