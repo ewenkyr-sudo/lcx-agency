@@ -10,6 +10,7 @@ const BASE = (process.env.OF_BASE || of.ORIGIN).replace(/\/$/, '');
 const PAGE = BASE + '/my/statistics/statements/earnings';
 const EVERY_H = Number(process.env.OF_EVERY_HOURS || 6);
 class OfExpired extends Error {}
+const storage = require('../services/autopost/storage');
 
 function due() {
   return pool.query(
@@ -20,24 +21,27 @@ function due() {
 
 async function readAccount(acc, { browserType, log }) {
   const sess = sessionLib.decrypt(acc.session_enc);
-  const pw = of.toPlaywright(sess);
+  const pw = of.toPlaywright(sess, BASE);
   const launch = { headless: process.env.AUTOPOST_HEADLESS !== 'false', args: ['--disable-blink-features=AutomationControlled'] };
   if (process.env.OF_PROXY || process.env.AUTOPOST_PROXY) launch.proxy = { server: process.env.OF_PROXY || process.env.AUTOPOST_PROXY };
   if (process.env.AUTOPOST_CHROMIUM_PATH) launch.executablePath = process.env.AUTOPOST_CHROMIUM_PATH;
   const browser = await browserType().launch(launch);
-  const got = { charts: [], balances: null, me: null, tx: [], unauthorized: 0 };
+  const got = { charts: [], balances: null, me: null, tx: [], unauthorized: 0, api: {}, main: null };
   const known = new Set((await pool.query(`SELECT id FROM of_transactions WHERE model_id = $1 ORDER BY created_at DESC LIMIT 300`, [acc.model_id])).rows.map(r => r.id));
   try {
     const ctx = await browser.newContext({
       storageState: pw.storageState, locale: 'fr-FR', timezoneId: 'Europe/Paris', viewport: { width: 1366, height: 850 },
-      ...(sess.ua ? { userAgent: sess.ua } : {}),
+      userAgent: sess.ua || of.DEFAULT_UA,
     });
     await ctx.addInitScript(pw.initScript);
     const page = await ctx.newPage();
     page.setDefaultTimeout(45000);
     page.on('response', async r => {
       const u = r.url();
+      if (r.request().isNavigationRequest() && r.request().frame() === page.mainFrame()) got.main = r.status();
       if (!/\/api2\/v2\//.test(u)) return;
+      const ep = (u.match(/\/api2\/v2\/([a-z_]+(?:\/[a-z_]+)?)/) || [])[1] || '?';
+      got.api[ep] = r.status();
       if (r.status() === 401) { got.unauthorized++; return; }
       if (!r.ok()) return;
       try {
@@ -64,8 +68,19 @@ async function readAccount(acc, { browserType, log }) {
       if (got.tx.length === n) break;
     }
     const url = page.url();
-    if (!got.charts.length && (got.unauthorized || !/\/my\//.test(url))) throw new OfExpired('OnlyFans ne reconnaît plus la session (page de connexion)');
-    if (!got.charts.length) throw new Error('La page Statistiques d\'OnlyFans n\'a pas chargé les revenus (site lent ou changé)');
+    if (!got.charts.length) {
+      // diagnostic : ce que le bot a vraiment vu
+      const title = await page.title().catch(() => '');
+      const body = await page.evaluate(() => (document.body && document.body.innerText || '').slice(0, 3000)).catch(() => '');
+      const path = (() => { try { return new URL(url).pathname; } catch (e) { return url; } })();
+      const api = Object.entries(got.api).slice(0, 8).map(([k, v]) => k + ' ' + v).join(', ') || 'aucun appel';
+      const diag = ` [page ${path}${got.main ? ' (' + got.main + ')' : ''} · « ${title.slice(0, 60)} » · API : ${api}]`;
+      await shot(acc, page);
+      if (/just a moment|attention required|cloudflare|verify you are human|vérifi.* humain/i.test(title + ' ' + body) || got.main === 403)
+        throw new Error('OnlyFans bloque le serveur du CRM (vérification anti-robot) : il faut passer par un proxy' + diag);
+      if (got.unauthorized || !/\/my\//.test(url)) throw new OfExpired('OnlyFans refuse la session (renvoyé vers la connexion)' + diag);
+      throw new Error('La page Statistiques d\'OnlyFans n\'a pas chargé les revenus' + diag);
+    }
     // OnlyFans renouvelle ses cookies pendant la visite : on garde les nouveaux
     const st = await ctx.storageState();
     const host = new URL(BASE).hostname.replace(/^www\./, '');
@@ -80,6 +95,15 @@ async function readAccount(acc, { browserType, log }) {
   } finally {
     await browser.close().catch(() => {});
   }
+}
+
+// capture d'écran de ce que le bot a vu quand ça rate (visible dans le CRM, onglet Connexion)
+async function shot(acc, page) {
+  try {
+    const buf = await page.screenshot({ type: 'jpeg', quality: 60 });
+    await storage.putBuffer(`a${acc.agency_id}/of-debug/${acc.model_id}.jpg`, buf, 'image/jpeg');
+    await pool.query('UPDATE of_accounts SET debug_shot_at = NOW() WHERE model_id = $1', [acc.model_id]);
+  } catch (e) { /* pas grave */ }
 }
 
 async function saveData(acc, got) {
@@ -120,7 +144,7 @@ async function ofSync({ browserType, notify, log, stopping = () => false }) {
       log(`🔵 OnlyFans ${name} : ${r.days} jours×types, ${r.tx} ventes relevées`);
     } catch (e) {
       if (e instanceof OfExpired) {
-        await pool.query(`UPDATE of_accounts SET status = 'expired', checked_at = NOW(), last_error = $2, last_error_at = NOW() WHERE model_id = $1`, [acc.model_id, e.message]);
+        await pool.query(`UPDATE of_accounts SET status = 'expired', checked_at = NOW(), last_error = $2, last_error_at = NOW() WHERE model_id = $1`, [acc.model_id, String(e.message).slice(0, 600)]);
         if (acc.status !== 'expired') {
           await notify(acc.agency_id, 'whatsapp_failures', acc.status === 'unchecked'
             ? `🔑 OnlyFans (${name}) : la session que tu viens de coller ne marche pas. Recopie-la depuis onlyfans.com puis recolle-la dans le CRM (Stats OnlyFans > Connexion).`
@@ -128,7 +152,7 @@ async function ofSync({ browserType, notify, log, stopping = () => false }) {
         }
         log(`🔑 OnlyFans ${name} : session expirée`);
       } else {
-        await pool.query(`UPDATE of_accounts SET checked_at = NOW(), last_sync_at = NOW(), last_error = $2, last_error_at = NOW() WHERE model_id = $1`, [acc.model_id, String(e.message).slice(0, 400)]);
+        await pool.query(`UPDATE of_accounts SET checked_at = NOW(), last_sync_at = NOW(), last_error = $2, last_error_at = NOW() WHERE model_id = $1`, [acc.model_id, String(e.message).slice(0, 600)]);
         log(`OnlyFans ${name} :`, e.message);
       }
     }

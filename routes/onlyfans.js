@@ -42,7 +42,7 @@ router.get('/bookmarklet', (req, res) => res.json({ bookmarklet: of.BOOKMARKLET 
 router.get('/accounts', wrap(async (req, res) => {
   const models = await visibleModels(req);
   const { rows } = await pool.query(
-    `SELECT model_id, status, checked_at, last_sync_at, last_error, last_error_at, subscribers, balances, (session_enc IS NOT NULL) has_session
+    `SELECT model_id, status, checked_at, last_sync_at, last_error, last_error_at, subscribers, balances, debug_shot_at, (session_enc IS NOT NULL) has_session
      FROM of_accounts WHERE model_id = ANY($1::int[])`, [models.map(m => m.id)]);
   res.json({ models, accounts: rows });
 }));
@@ -53,10 +53,10 @@ router.post('/accounts', wrap(async (req, res) => {
   if (!modelId) throw fail(400, 'Choisis la modèle');
   await ownModel(req, modelId);
   let sess;
-  try { sess = of.normalize(req.body?.export); } catch (e) { throw fail(400, e.message); }
+  try { sess = of.normalize(req.body?.export, req.body?.browser); } catch (e) { throw fail(400, e.message); }
   await pool.query(
     `INSERT INTO of_accounts (model_id, agency_id, session_enc, status, last_error) VALUES ($1,$2,$3,'unchecked',NULL)
-     ON CONFLICT (model_id) DO UPDATE SET agency_id = $2, session_enc = $3, status = 'unchecked', last_error = NULL`,
+     ON CONFLICT (model_id) DO UPDATE SET agency_id = $2, session_enc = $3, status = 'unchecked', last_error = NULL, last_sync_at = NULL`,
     [modelId, req.agencyId, encrypt(sess)]);
   res.json({ ok: true });   // le bot fait le 1er relevé dans les minutes qui suivent
 }));
@@ -124,6 +124,16 @@ router.get('/daily-by-model', wrap(async (req, res) => {
     `SELECT to_char(d.date,'YYYY-MM-DD') d, d.model_id::text AS key, d.model_id AS crm_model_id, m.name, ${GROSS}::bigint AS gross
      FROM of_daily d JOIN models m ON m.id = d.model_id WHERE d.model_id = ANY($1::int[]) AND d.type = 'total' AND d.date BETWEEN $2::date AND $3::date ORDER BY 1`, [ids, from, to]);
   res.json({ from, to, rows });
+}));
+
+// ce que le bot a vu la dernière fois que ça a raté
+router.get('/accounts/:id/debug-shot', wrap(async (req, res) => {
+  ownerOnly(req);
+  await ownModel(req, Number(req.params.id));
+  const f = await require('../services/autopost/storage').readStream(`a${req.agencyId}/of-debug/${Number(req.params.id)}.jpg`);
+  if (!f) throw fail(404, 'Pas de capture');
+  res.setHeader('Content-Type', 'image/jpeg'); res.setHeader('Cache-Control', 'no-store');
+  f.stream.pipe(res);
 }));
 
 module.exports = router;

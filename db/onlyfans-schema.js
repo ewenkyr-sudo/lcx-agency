@@ -37,6 +37,7 @@ async function initOnlyfansDB() {
     );
     CREATE INDEX IF NOT EXISTS idx_of_tx_model ON of_transactions(model_id, created_at DESC);
     ALTER TABLE of_accounts ADD COLUMN IF NOT EXISTS currency TEXT;
+    ALTER TABLE of_accounts ADD COLUMN IF NOT EXISTS debug_shot_at TIMESTAMPTZ;
   `);
 }
 

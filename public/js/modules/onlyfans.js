@@ -124,30 +124,33 @@ function ofSettings(b) {
   b.innerHTML = '<div class="panel" style="padding:18px;margin-bottom:14px"><div style="font-weight:700;font-size:15px;margin-bottom:8px">Connecter le compte OnlyFans d\'une modèle</div>'
     + '<div style="padding:10px 14px;border-radius:10px;background:var(--accent-yellow-bg);color:var(--accent-yellow-light);font-size:13px;margin-bottom:12px;line-height:1.6">⚠️ Le bot ouvre OnlyFans avec la session de la modèle depuis le serveur du CRM. OnlyFans peut demander une vérification ou déconnecter la session. Commence par <b>une seule modèle</b> et surveille son compte les premiers jours.</div>'
     + '<ol style="padding-left:18px;color:var(--text-secondary);font-size:14px;line-height:1.8;margin:0 0 12px">'
-    + '<li>Installe l\'extension Chrome <b>Cookie-Editor</b> et autorise-la en navigation privée (chrome://extensions &gt; Détails &gt; « Autoriser en mode navigation privée »).</li>'
-    + '<li>Sur onlyfans.com (connecté au compte de la modèle), ouvre Cookie-Editor &gt; <b>Export</b> &gt; <b>JSON</b> : le texte est copié. Colle-le ici.</li>'
-    + '<li style="opacity:.7">Le favori <a id="of-bm" href="#" style="display:inline-block;padding:1px 8px;border-radius:8px;background:#0EA5E9;color:#fff;text-decoration:none;font-weight:600" onclick="event.preventDefault();rvToast(\'Glisse-le dans ta barre de favoris\')">Session OnlyFans</a> ne suffit pas : OnlyFans lui cache ses cookies de connexion.</li>'
+    + '<li>Dans une <b>fenêtre privée</b>, connecte-toi au compte OnlyFans de la modèle.</li>'
+    + '<li><b>Case 1</b> : ouvre l\'extension <b>Cookie-Editor</b> &gt; <b>Export</b> &gt; <b>JSON</b>, puis colle (autorise l\'extension en navigation privée : chrome://extensions &gt; Détails).</li>'
+    + '<li><b>Case 2</b> : sur la même page OnlyFans, clique sur le favori <a id="of-bm" href="#" style="display:inline-block;padding:1px 8px;border-radius:8px;background:#0EA5E9;color:#fff;text-decoration:none;font-weight:600" onclick="event.preventDefault();rvToast(\'Glisse-le dans ta barre de favoris\')">Session OnlyFans</a> (glisse-le d\'abord dans ta barre de favoris), puis colle. Il donne le jeton du navigateur auquel OnlyFans lie la session.</li>'
     + '<li>Ferme la fenêtre privée <b>sans te déconnecter</b>.</li></ol>'
-    + '<div style="display:grid;grid-template-columns:200px 1fr;gap:8px;align-items:start"><select class="form-input" id="of-model"><option value="">Choisis la modèle</option>'
+    + '<div style="display:grid;grid-template-columns:200px 1fr 1fr;gap:8px;align-items:start"><select class="form-input" id="of-model"><option value="">Choisis la modèle</option>'
     + d.models.map(function(m) { return '<option value="' + m.id + '">' + rvEsc(m.name) + '</option>'; }).join('') + '</select>'
-    + '<textarea class="form-input" id="of-export" rows="3" placeholder="Colle la session ici"></textarea></div>'
+    + '<textarea class="form-input" id="of-export" rows="3" placeholder="1. Export Cookie-Editor (JSON)"></textarea>'
+    + '<textarea class="form-input" id="of-browser" rows="3" placeholder="2. Texte du favori « Session OnlyFans »"></textarea></div>'
     + '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap"><div style="font-size:12px;color:var(--text-tertiary);max-width:620px">Session chiffrée. Le bot ne fait que lire la page Statistiques (revenus, soldes) : il n\'envoie rien, ne clique sur rien et ne touche à rien sur le compte.</div>'
     + '<button class="btn btn-primary" onclick="ofSave()">Connecter</button></div></div>'
     + '<div class="panel" style="padding:0;overflow:auto"><table class="table" style="width:100%"><thead><tr><th style="text-align:left">Modèle</th><th style="text-align:left">État</th><th style="text-align:left">Dernier relevé</th><th></th></tr></thead><tbody>'
     + d.models.map(function(m) {
       var a = acc(m.id), s = a && a.has_session ? (OF_STATUS[a.status] || OF_STATUS.unchecked) : null;
       return '<tr><td style="text-align:left"><div style="display:flex;align-items:center;gap:8px">' + ofDot(m.id) + rvEsc(m.name) + '</div></td>'
-        + '<td style="text-align:left">' + (s ? '<span style="color:' + s[0] + '">● ' + s[1] + '</span>' + (a.last_error ? '<div style="font-size:11px;color:var(--text-tertiary);max-width:360px">' + rvEsc(a.last_error) + '</div>' : '') : '<span style="color:var(--text-tertiary)">pas connectée</span>') + '</td>'
+        + '<td style="text-align:left">' + (s ? '<span style="color:' + s[0] + '">● ' + s[1] + '</span>' + (a.last_error ? '<div style="font-size:11px;color:var(--text-tertiary);max-width:460px;word-break:break-word">' + rvEsc(a.last_error) + '</div>' : '')
+        + (a.last_error && a.debug_shot_at ? '<a href="/api/onlyfans/accounts/' + m.id + '/debug-shot" target="_blank" style="font-size:11px;color:var(--accent-blue)">Voir ce que le bot a vu</a>' : '') : '<span style="color:var(--text-tertiary)">pas connectée</span>') + '</td>'
         + '<td style="text-align:left">' + (a && a.last_sync_at ? rvAgo(a.last_sync_at) : '–') + '</td>'
         + '<td style="white-space:nowrap">' + (a && a.has_session ? '<button class="btn btn-ghost" style="padding:4px 10px;font-size:12px" onclick="ofSync(' + m.id + ')">Relever maintenant</button><button class="btn btn-ghost" style="padding:4px 10px;font-size:12px;color:var(--accent-red)" onclick="ofRemove(' + m.id + ')">Déconnecter</button>' : '') + '</td></tr>';
     }).join('') + '</tbody></table></div>';
   ofApi('GET', '/bookmarklet').then(function(r) { var a = document.getElementById('of-bm'); if (a) a.setAttribute('href', r.bookmarklet); });
 }
 function ofSave() {
-  var id = document.getElementById('of-model').value, v = document.getElementById('of-export').value.trim();
+  var id = document.getElementById('of-model').value, v = document.getElementById('of-export').value.trim(), br = document.getElementById('of-browser').value.trim();
   if (!id) return rvToast('Choisis la modèle', 'error');
-  if (!v) return rvToast('Colle la session d\'abord', 'error');
-  ofApi('POST', '/accounts', { model_id: Number(id), export: v }).then(function() {
+  if (!v) return rvToast('Colle l\'export Cookie-Editor dans la 1re case', 'error');
+  if (!br && !confirm('Sans le texte du favori (case 2), OnlyFans risque de refuser la session. Continuer quand même ?')) return;
+  ofApi('POST', '/accounts', { model_id: Number(id), export: v, browser: br }).then(function() {
     rvToast('Session enregistrée : le bot fait le premier relevé dans quelques minutes', 'success');
     ofLoad().then(ofBody);
   }).catch(function(e) { rvToast(e.message, 'error'); });
