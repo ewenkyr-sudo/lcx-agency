@@ -54,7 +54,7 @@ function sendNotification(title, body, type) {
 }
 
 // ========== WEBSOCKET TEMPS RÉEL ==========
-let onlineUsers = [];
+var onlineUsers = []; var recentUsers = [];
 let wsRef = null;
 let pingInterval = null;
 
@@ -69,11 +69,12 @@ function connectWebSocket() {
     if (token) {
       ws.send(JSON.stringify({ type: 'auth', token: token.split('=')[1] }));
     }
-    // Ping toutes les 2 minutes pour maintenir la présence
+    // Ping toutes les minutes pour maintenir la présence
     if (pingInterval) clearInterval(pingInterval);
     pingInterval = setInterval(() => {
       if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'ping' }));
-    }, 120000);
+    }, 60000);
+    loadOnlineUsers();
   });
 
   ws.addEventListener('message', async (event) => {
@@ -84,10 +85,15 @@ function connectWebSocket() {
       if (!onlineUsers.find(u => u.user_id === msg.data.user_id)) {
         onlineUsers.push(msg.data);
       }
+      recentUsers = recentUsers.filter(u => u.user_id !== msg.data.user_id);
+      window.onlineUsers = onlineUsers;
       updateOnlineUI();
     }
     if (msg.event === 'user-offline') {
+      var gone = onlineUsers.find(u => u.user_id === msg.data.user_id);
       onlineUsers = onlineUsers.filter(u => u.user_id !== msg.data.user_id);
+      if (gone) recentUsers.unshift(Object.assign({}, gone, { last_seen_at: msg.data.last_seen_at || new Date().toISOString() }));
+      window.onlineUsers = onlineUsers;
       updateOnlineUI();
     }
 
@@ -183,8 +189,8 @@ function connectWebSocket() {
 // Charger les users en ligne au démarrage
 async function loadOnlineUsers() {
   try {
-    var res = await fetch('/api/online-users', { credentials: 'include' });
-    if (res.ok) onlineUsers = await res.json();
+    var res = await fetch('/api/online-users?recent=1', { credentials: 'include' });
+    if (res.ok) { var j = await res.json(); onlineUsers = j.online || j; recentUsers = j.recent || []; window.onlineUsers = onlineUsers; }
     updateOnlineUI();
   } catch(e) {}
 }
@@ -199,19 +205,33 @@ function updateOnlineUI() {
     badge.style.display = onlineUsers.length > 0 ? '' : 'none';
   }
 
-  // Widget dashboard "Équipe en ligne"
+  // Widget dashboard "En ligne" : en ligne d'abord, puis vus récemment
   var widget = document.getElementById('online-team-widget');
   if (widget) {
-    widget.innerHTML = onlineUsers.map(function(u) {
+    var ROLE_FR = { super_admin: 'Admin', admin: 'Admin', platform_admin: 'Admin', chatter: 'Chatter', outreach: 'Outreach', va: 'VA', model: 'Modèle', student: 'Élève', coach: 'Coach' };
+    var ago = function(d) {
+      var m = Math.floor((Date.now() - new Date(d).getTime()) / 60000);
+      if (!(m >= 1)) return 'à l\'instant';
+      if (m < 60) return m + ' min';
+      if (m < 1440) return Math.floor(m / 60) + ' h' + (m % 60 && m < 600 ? ' ' + (m % 60) + ' min' : '');
+      var j = Math.floor(m / 1440); return j + ' jour' + (j > 1 ? 's' : '');
+    };
+    var esc = function(x) { return String(x == null ? '' : x).replace(/[&<>"]/g, function(c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+    var row = function(u, on) {
       var av = u.avatar_url
-        ? '<img src="' + u.avatar_url + '" style="width:36px;height:36px;border-radius:50%;object-fit:cover">'
-        : '<div style="width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--pink));display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;color:white">' + (u.display_name||'?').charAt(0) + '</div>';
+        ? '<img src="' + esc(u.avatar_url) + '" style="width:36px;height:36px;border-radius:50%;object-fit:cover' + (on ? '' : ';filter:grayscale(.6);opacity:.7') + '">'
+        : '<div style="width:36px;height:36px;border-radius:50%;background:' + (on ? 'linear-gradient(135deg,var(--accent),var(--pink))' : 'var(--bg3, #27272a)') + ';display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;color:white">' + esc((u.display_name || '?').charAt(0)) + '</div>';
       return '<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border)">'
-        + '<div style="position:relative">' + av + '<span style="position:absolute;bottom:0;right:0;width:10px;height:10px;background:var(--green);border-radius:50%;border:2px solid var(--bg2)"></span></div>'
-        + '<div style="flex:1"><div style="font-size:13px;font-weight:600">' + u.display_name + '</div><div style="font-size:11px;color:var(--text-tertiary)">' + u.role + '</div></div>'
-        + '<span style="font-size:11px;color:var(--green)">' + timeSince(u.connected_at) + '</span>'
+        + '<div style="position:relative">' + av + '<span style="position:absolute;bottom:0;right:0;width:10px;height:10px;background:' + (on ? 'var(--green)' : '#71717a') + ';border-radius:50%;border:2px solid var(--bg2)"></span></div>'
+        + '<div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:600' + (on ? '' : ';color:var(--text-secondary)') + '">' + esc(u.display_name) + '</div><div style="font-size:11px;color:var(--text-tertiary)">' + esc(ROLE_FR[u.role] || u.role || '') + '</div></div>'
+        + (on ? '<span style="font-size:11px;color:var(--green);white-space:nowrap">en ligne · ' + timeSince(u.connected_at) + '</span>'
+              : '<span style="font-size:11px;color:var(--text-tertiary);white-space:nowrap">vu ' + (ago(u.last_seen_at) === 'à l\'instant' ? 'à l\'instant' : 'il y a ' + ago(u.last_seen_at)) + '</span>')
         + '</div>';
-    }).join('') || '<div style="color:var(--text-tertiary);padding:16px 0;text-align:center;font-size:13px">' + t('dash.nobody_online') + '</div>';
+    };
+    var recent = recentUsers.filter(function(r) { return !onlineUsers.some(function(o) { return o.user_id === r.user_id; }); }).slice(0, 8);
+    widget.innerHTML = (onlineUsers.map(function(u) { return row(u, true); }).join('')
+      || '<div style="color:var(--text-tertiary);padding:12px 0;text-align:center;font-size:13px">' + t('dash.nobody_online') + '</div>')
+      + (recent.length ? '<div style="font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--text-tertiary);margin:12px 0 2px">Vus récemment</div>' + recent.map(function(u) { return row(u, false); }).join('') : '');
   }
 
   // Points verts sur les noms dans les tables équipe (chatters, outreach, va)
@@ -233,5 +253,6 @@ function updateOnlineUI() {
 }
 
 connectWebSocket();
+setInterval(function() { try { updateOnlineUI(); } catch (e) {} }, 60000);
 
 // ========== OUTREACH LEADS ==========

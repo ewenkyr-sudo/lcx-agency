@@ -2666,12 +2666,21 @@ app.get('/platform', authMiddleware, (req, res) => {
 // ============ ONLINE PRESENCE ============
 app.get('/api/online-users', authMiddleware, async (req, res) => {
   const { rows } = await pool.query(`
-    SELECT a.user_id, u.display_name, u.role, u.avatar_url, a.connected_at, a.last_ping
+    SELECT a.user_id, u.display_name, COALESCE(am.role, u.role) AS role, u.avatar_url, a.connected_at, a.last_ping
     FROM active_sessions a JOIN users u ON a.user_id = u.id
-    WHERE a.last_ping > NOW() - INTERVAL '5 minutes' AND (u.agency_id = $1 OR u.agency_id IS NULL)
+    LEFT JOIN agency_memberships am ON am.user_id = u.id AND am.agency_id = $1 AND am.is_active = true
+    WHERE a.last_ping > NOW() - INTERVAL '5 minutes' AND (a.agency_id = $1 OR (a.agency_id IS NULL AND (u.agency_id = $1 OR u.agency_id IS NULL)))
     ORDER BY u.display_name
   `, [req.agencyId]);
-  res.json(rows);
+  if (!req.query.recent) return res.json(rows);
+  // personnes vues récemment (hors ligne), pour « vu il y a … »
+  const { rows: recent } = await pool.query(`
+    SELECT u.id AS user_id, u.display_name, COALESCE(am.role, u.role) AS role, u.avatar_url, u.last_seen_at
+    FROM users u LEFT JOIN agency_memberships am ON am.user_id = u.id AND am.agency_id = $1 AND am.is_active = true
+    WHERE u.last_seen_at > NOW() - INTERVAL '7 days' AND (am.user_id IS NOT NULL OR u.agency_id = $1 OR u.current_agency_id = $1)
+      AND NOT (u.id = ANY($2::int[]))
+    ORDER BY u.last_seen_at DESC LIMIT 12`, [req.agencyId, rows.map(r => r.user_id)]);
+  res.json({ online: rows, recent });
 });
 
 app.get('/api/activity-log', authMiddleware, adminOnly, async (req, res) => {
@@ -4069,43 +4078,65 @@ function broadcast(event, data) {
   });
 }
 
-// Présence en ligne via WebSocket
-wss.on('connection', (ws) => {
+// Présence en ligne via WebSocket : l'utilisateur est reconnu par son cookie de connexion
+// (le cookie est protégé, la page ne peut pas le lire elle-même). Plusieurs onglets = une seule présence.
+const presence = new Map(); // userId -> nombre d'onglets ouverts
+function broadcastAgency(agencyId, event, data) {
+  const message = JSON.stringify({ event, data });
+  wss.clients.forEach((client) => { if (client.readyState === 1 && client._agencyId === agencyId) client.send(message); });
+}
+function cookieToken(req) {
+  const m = String((req && req.headers && req.headers.cookie) || '').match(/(?:^|;\s*)token=([^;]+)/);
+  return m ? decodeURIComponent(m[1]) : null;
+}
+async function presenceJoin(ws, token) {
+  if (ws._userId || !token) return;
+  const decoded = jwt.verify(token, JWT_SECRET);
+  const { rows } = await pool.query('SELECT id, display_name, role, avatar_url, agency_id, current_agency_id FROM users WHERE id = $1', [decoded.id]);
+  const u = rows[0];
+  if (!u || ws._userId) return;
+  const agencyId = u.current_agency_id || u.agency_id || 1;
+  let role = u.role;
+  try { const r = await pool.query('SELECT role FROM agency_memberships WHERE user_id = $1 AND agency_id = $2 AND is_active = true', [u.id, agencyId]); if (r.rows[0]) role = r.rows[0].role; } catch (e) {}
+  Object.assign(ws, { _userId: u.id, _userName: u.display_name, _userRole: role, _userAvatar: u.avatar_url, _agencyId: agencyId });
+  const n = (presence.get(u.id) || 0) + 1;
+  presence.set(u.id, n);
+  const { rows: s } = await pool.query(`INSERT INTO active_sessions (user_id, agency_id, last_ping, connected_at) VALUES ($1, $2, NOW(), NOW())
+    ON CONFLICT (user_id) DO UPDATE SET last_ping = NOW(), agency_id = $2,
+      connected_at = CASE WHEN active_sessions.last_ping < NOW() - INTERVAL '5 minutes' THEN NOW() ELSE active_sessions.connected_at END
+    RETURNING connected_at`, [u.id, agencyId]);
+  await pool.query('UPDATE users SET last_seen_at = NOW() WHERE id = $1', [u.id]).catch(() => {});
+  if (n === 1) broadcastAgency(agencyId, 'user-online', { user_id: u.id, display_name: u.display_name, role, avatar_url: u.avatar_url, connected_at: s[0] && s[0].connected_at });
+}
+wss.on('connection', (ws, req) => {
   ws._userId = null;
+  presenceJoin(ws, cookieToken(req)).catch(() => {});
 
   ws.on('message', async (raw) => {
     try {
       const msg = JSON.parse(raw);
-
-      // Client s'identifie
-      if (msg.type === 'auth') {
-        const decoded = jwt.verify(msg.token, JWT_SECRET);
-        const { rows } = await pool.query('SELECT id, display_name, role, avatar_url FROM users WHERE id = $1', [decoded.id]);
-        if (rows.length === 0) return;
-        ws._userId = rows[0].id;
-        ws._userName = rows[0].display_name;
-        ws._userRole = rows[0].role;
-        ws._userAvatar = rows[0].avatar_url;
-
-        // Upsert session
-        await pool.query(`INSERT INTO active_sessions (user_id, last_ping, connected_at) VALUES ($1, NOW(), NOW())
-          ON CONFLICT (user_id) DO UPDATE SET last_ping = NOW(), connected_at = NOW()`, [ws._userId]);
-
-        broadcast('user-online', { user_id: ws._userId, display_name: ws._userName, role: ws._userRole, avatar_url: ws._userAvatar });
-      }
-
-      // Ping de présence
+      // ancien client : il s'identifie lui-même
+      if (msg.type === 'auth' && msg.token) await presenceJoin(ws, msg.token);
+      // ping de présence (toutes les minutes)
       if (msg.type === 'ping' && ws._userId) {
         await pool.query('UPDATE active_sessions SET last_ping = NOW() WHERE user_id = $1', [ws._userId]);
+        await pool.query('UPDATE users SET last_seen_at = NOW() WHERE id = $1', [ws._userId]).catch(() => {});
       }
     } catch(e) {}
   });
 
   ws.on('close', async () => {
-    if (ws._userId) {
+    if (!ws._userId) return;
+    const n = (presence.get(ws._userId) || 1) - 1;
+    if (n > 0) { presence.set(ws._userId, n); return; }
+    presence.delete(ws._userId);
+    await pool.query('UPDATE users SET last_seen_at = NOW() WHERE id = $1', [ws._userId]).catch(() => {});
+    // petit délai : un rechargement de page ne doit pas faire « hors ligne / en ligne »
+    setTimeout(async () => {
+      if (presence.get(ws._userId)) return;
       await pool.query('DELETE FROM active_sessions WHERE user_id = $1', [ws._userId]).catch(() => {});
-      broadcast('user-offline', { user_id: ws._userId });
-    }
+      broadcastAgency(ws._agencyId, 'user-offline', { user_id: ws._userId, last_seen_at: new Date().toISOString() });
+    }, 8000);
   });
 });
 
