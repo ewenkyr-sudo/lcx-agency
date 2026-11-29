@@ -40,6 +40,7 @@ function renderContent() {
     ['dragenter', 'dragover'].forEach(function(ev) { main.addEventListener(ev, function(e) { if (!ct.me || !ct.me.write || !ct.model || !e.dataTransfer || Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') < 0) return; e.preventDefault(); main.classList.add('ct-drop'); }); });
     ['dragleave', 'drop'].forEach(function(ev) { main.addEventListener(ev, function(e) { if (ev === 'dragleave' && main.contains(e.relatedTarget)) return; main.classList.remove('ct-drop'); }); });
     main.addEventListener('drop', function(e) { if (!ct.me || !ct.me.write || !ct.model || !e.dataTransfer || !e.dataTransfer.files.length) return; e.preventDefault(); ctUpload(e.dataTransfer.files); });
+    main.addEventListener('mousedown', ctLassoStart);
   }
   ctApi('GET', '/me').then(function(me) { ct.me = me; return ctLoadModels(); }).catch(function(e) {
     document.getElementById('ct-main').innerHTML = '<div class="empty-state">' + ctEsc(e.message) + '</div>';
@@ -80,7 +81,7 @@ function ctOpenModel(id, folderId) {
   }).catch(function(e) { ctToast(e.message, 'error'); });
 }
 function ctOpen(folderId) {
-  ct.folder = folderId; ct.sel = {};
+  ct.folder = folderId; ct.sel = {}; ct.lastIdx = null;
   var q = folderId ? '?folder_id=' + folderId : '?model_id=' + ct.model;
   return ctApi('GET', '/files' + q).then(function(files) { ct.files = files; ctRenderMain(); }).catch(function(e) { ctToast(e.message, 'error'); });
 }
@@ -166,12 +167,64 @@ function ctSelBar() {
     + (ct.me.write ? '<button class="btn btn-secondary" onclick="ctMovePick()">Déplacer vers…</button>' : '')
     + '<button class="btn btn-secondary" onclick="ctDownloadSel()">⬇ Télécharger</button>'
     + (ct.me.write ? '<button class="btn btn-secondary" style="color:var(--accent-red)" onclick="ctDeleteSel()">Supprimer</button>' : '')
-    + '<button class="btn btn-ghost" onclick="ct.sel={};ctRenderMain()">✕</button></div>' : '';
+    + (ids.length < ct.view.length ? '<button class="btn btn-ghost" onclick="ctSelectAll()">Tout sélectionner (' + ct.view.length + ')</button>' : '')
+    + '<button class="btn btn-ghost" title="Désélectionner (Échap)" onclick="ctClearSel()">✕</button></div>' : '';
 }
 function ctFileClick(e, i) {
   var f = ct.view[i]; if (!f) return;
-  if (e.metaKey || e.ctrlKey || e.shiftKey || ctSelIds().length) { ctToggle(f.id, !ct.sel[f.id]); var cb = document.querySelector('.ct-file[data-id="' + f.id + '"] input'); if (cb) cb.checked = !!ct.sel[f.id]; return; }
+  if (ct.lassoJust) return;
+  if (e.shiftKey && ct.lastIdx != null) {   // Maj + clic : toute la plage
+    var a = Math.min(ct.lastIdx, i), b = Math.max(ct.lastIdx, i);
+    for (var k = a; k <= b; k++) ct.sel[ct.view[k].id] = true;
+    ctPaintSel(); ct.lastIdx = i; return;
+  }
+  if (e.metaKey || e.ctrlKey || ctSelIds().length) { ctToggle(f.id, !ct.sel[f.id]); ct.lastIdx = i; return; }
+  ct.lastIdx = i;
   ctPreview(i);
+}
+function ctPaintSel() {
+  document.querySelectorAll('.ct-file').forEach(function(el) {
+    var on = !!ct.sel[Number(el.getAttribute('data-id'))];
+    el.classList.toggle('sel', on);
+    var cb = el.querySelector('.ct-check input'); if (cb) cb.checked = on;
+  });
+  ctSelBar();
+}
+function ctSelectAll() { ct.view.forEach(function(f) { ct.sel[f.id] = true; }); ctPaintSel(); }
+function ctClearSel() { ct.sel = {}; ctPaintSel(); }
+// sélection au cadre : rester appuyé dans un espace vide et glisser
+function ctLassoStart(e) {
+  if (e.button !== 0) return;
+  if (e.target.closest('.ct-file, .ct-folder, button, a, input, select, label, textarea, .ct-selbar, .ct-top')) return;
+  var main = document.getElementById('ct-main'); if (!main || !document.querySelector('.ct-file')) return;
+  e.preventDefault();
+  var x0 = e.clientX, y0 = e.clientY, add = e.shiftKey || e.metaKey || e.ctrlKey;
+  var base = add ? Object.assign({}, ct.sel) : {};
+  var box = null, moved = false;
+  var tiles = Array.prototype.map.call(document.querySelectorAll('.ct-file'), function(el) { return { el: el, id: Number(el.getAttribute('data-id')) }; });
+  var move = function(ev) {
+    var dx = ev.clientX - x0, dy = ev.clientY - y0;
+    if (!moved && Math.abs(dx) + Math.abs(dy) < 6) return;
+    if (!moved) { moved = true; box = document.createElement('div'); box.className = 'ct-lasso'; document.body.appendChild(box); document.body.classList.add('ct-noselect'); }
+    var l = Math.min(x0, ev.clientX), t = Math.min(y0, ev.clientY), r = Math.max(x0, ev.clientX), b = Math.max(y0, ev.clientY);
+    box.style.cssText = 'left:' + l + 'px;top:' + t + 'px;width:' + (r - l) + 'px;height:' + (b - t) + 'px';
+    ct.sel = Object.assign({}, base);
+    tiles.forEach(function(tl) {
+      var rc = tl.el.getBoundingClientRect();
+      if (rc.left < r && rc.right > l && rc.top < b && rc.bottom > t) ct.sel[tl.id] = true;
+    });
+    ctPaintSel();
+    // défilement automatique près des bords de la fenêtre
+    if (ev.clientY > window.innerHeight - 40) window.scrollBy(0, 20); else if (ev.clientY < 40) window.scrollBy(0, -20);
+  };
+  var up = function() {
+    document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up);
+    document.body.classList.remove('ct-noselect');
+    if (box) box.remove();
+    if (moved) { ct.lassoJust = true; setTimeout(function() { ct.lassoJust = false; }, 50); }
+    else if (!add && ctSelIds().length) ctClearSel();   // simple clic dans le vide : on désélectionne
+  };
+  document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
 }
 function ctDownloadSel() {
   ctSelIds().forEach(function(id, i) { setTimeout(function() { var a = document.createElement('a'); a.href = ctRaw(id, 1); document.body.appendChild(a); a.click(); a.remove(); }, i * 400); });
@@ -339,6 +392,12 @@ function ctPreview(i) {
   ct.pvIndex = i;
 }
 document.addEventListener('keydown', function(e) {
+  var sec = document.getElementById('section-content');
+  if (!document.getElementById('ct-modal') && sec && sec.classList.contains('active') && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a' && ct.view.length) { e.preventDefault(); ctSelectAll(); return; }
+    if (e.key === 'Escape' && ctSelIds().length) { ctClearSel(); return; }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && ctSelIds().length && ct.me && ct.me.write) { e.preventDefault(); ctDeleteSel(); return; }
+  }
   var m = document.getElementById('ct-modal');
   if (!m) return;
   if (e.key === 'Escape') ctCloseModal();

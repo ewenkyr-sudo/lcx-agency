@@ -1439,3 +1439,7 @@
   .ct-check { opacity: 1; }
   .ct-pv-body { padding: 0 6px 10px; }
 }
+
+.ct-lasso { position: fixed; z-index: 1600; pointer-events: none; border: 1px solid var(--accent-blue, #3b82f6); background: rgba(59,130,246,.15); border-radius: 4px; }
+body.ct-noselect, body.ct-noselect * { user-select: none !important; -webkit-user-select: none !important; }
+.ct-main { user-select: none; }
