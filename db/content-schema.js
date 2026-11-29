@@ -29,6 +29,8 @@ async function initContentDB() {
       uploaded_by INTEGER,
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
+    ALTER TABLE content_files ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ;
+    ALTER TABLE content_files ADD COLUMN IF NOT EXISTS updated_by INTEGER;
     CREATE INDEX IF NOT EXISTS content_files_folder ON content_files (folder_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS content_files_model ON content_files (model_id);
     -- comptes « modèle » du CRM reliés à leur fiche modèle

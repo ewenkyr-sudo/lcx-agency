@@ -252,6 +252,11 @@ app.use((req, res, next) => {
 });
 
 app.use(express.static(path.join(__dirname, 'public')));
+// lecteurs / éditeurs de documents du Contenu (Word, Excel) servis depuis les paquets npm
+app.get('/vendor/mammoth.browser.min.js', (req, res) => res.sendFile(require.resolve('mammoth/mammoth.browser.min.js'), { maxAge: '7d' }));
+app.get('/vendor/pdf.min.js', (req, res) => res.sendFile(require.resolve('pdfjs-dist/build/pdf.min.js'), { maxAge: '7d' }));
+app.get('/vendor/pdf.worker.min.js', (req, res) => res.sendFile(require.resolve('pdfjs-dist/build/pdf.worker.min.js'), { maxAge: '7d' }));
+app.get('/vendor/exceljs.min.js', (req, res) => res.sendFile(path.join(path.dirname(require.resolve('exceljs/package.json')), 'dist', 'exceljs.min.js'), { maxAge: '7d' }));
 
 // ============ DATABASE ============
 const pool = require('./db/pool');

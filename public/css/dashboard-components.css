@@ -1443,3 +1443,33 @@
 .ct-lasso { position: fixed; z-index: 1600; pointer-events: none; border: 1px solid var(--accent-blue, #3b82f6); background: rgba(59,130,246,.15); border-radius: 4px; }
 body.ct-noselect, body.ct-noselect * { user-select: none !important; -webkit-user-select: none !important; }
 .ct-main { user-select: none; }
+
+/* documents ouverts dans le CRM */
+.ct-docv { background: rgba(9,9,11,.97); }
+.ct-doc-tools { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 6px 14px 10px; }
+.ct-doc-btn { background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.08); color: inherit; border-radius: 6px; padding: 4px 10px; font-size: 13px; cursor: pointer; min-width: 32px; }
+.ct-doc-btn:hover { background: rgba(255,255,255,.12); }
+.ct-doc-sep { width: 1px; height: 20px; background: rgba(255,255,255,.12); margin: 0 4px; }
+.ct-doc-note { font-size: 11px; color: var(--text-tertiary); margin-left: 8px; }
+.ct-doc-body { flex: 1; min-height: 0; overflow: auto; padding: 0 16px 24px; display: flex; flex-direction: column; align-items: center; }
+.ct-doc-loading { margin: auto; text-align: center; color: var(--text-tertiary); line-height: 1.8; }
+.ct-page { width: 100%; max-width: 820px; min-height: 100%; background: #fff; color: #1a1a1a; border-radius: 6px; padding: 56px 64px; box-shadow: 0 10px 40px rgba(0,0,0,.5); font: 15px/1.6 Calibri, Carlito, 'Segoe UI', Arial, sans-serif; outline: none; }
+.ct-page h1 { font-size: 26px; margin: 18px 0 10px; color: #111; } .ct-page h2 { font-size: 20px; margin: 16px 0 8px; color: #111; } .ct-page h3 { font-size: 17px; margin: 14px 0 6px; }
+.ct-page p { margin: 0 0 8px; } .ct-page table { border-collapse: collapse; margin: 8px 0; } .ct-page td, .ct-page th { border: 1px solid #bbb; padding: 4px 8px; }
+.ct-page img { max-width: 100%; } .ct-page a { color: #2563eb; }
+.ct-text { font: 14px/1.6 ui-monospace, Menlo, monospace; resize: none; border: 0; min-height: 70vh; }
+.ct-sheet-wrap { width: 100%; overflow: auto; flex: 1; background: #fff; border-radius: 6px; }
+.ct-sheet { border-collapse: collapse; font-size: 13px; color: #1a1a1a; min-width: 100%; }
+.ct-sheet th { position: sticky; top: 0; background: #f1f3f4; color: #555; font-weight: 500; font-size: 12px; border: 1px solid #dadce0; padding: 3px 6px; z-index: 1; }
+.ct-sheet tbody th { position: sticky; left: 0; top: auto; text-align: center; min-width: 40px; }
+.ct-sheet td { border: 1px solid #e2e3e5; padding: 3px 6px; min-width: 90px; max-width: 320px; white-space: pre-wrap; vertical-align: top; outline: none; }
+.ct-sheet td:focus { box-shadow: inset 0 0 0 2px #1a73e8; background: #fff !important; }
+.ct-sheet td[data-f] { color: #0b57d0; }
+.ct-sheet-tabs { display: flex; gap: 2px; width: 100%; padding-top: 6px; }
+.ct-sheet-tabs button { background: rgba(255,255,255,.06); border: 0; color: inherit; padding: 6px 14px; border-radius: 0 0 6px 6px; cursor: pointer; font-size: 12px; }
+.ct-sheet-tabs button.on { background: #fff; color: #111; font-weight: 600; }
+@media (max-width: 760px) { .ct-page { padding: 24px 18px; } .ct-doc-note { display: none; } }
+
+.ct-pdf { width: 100%; height: 100%; overflow: auto; display: flex; flex-direction: column; align-items: center; gap: 12px; padding-bottom: 20px; }
+.ct-pdf-page { background: #fff; border-radius: 4px; box-shadow: 0 6px 24px rgba(0,0,0,.45); max-width: 100%; flex-shrink: 0; }
+.ct-pdf-page canvas { display: block; border-radius: 4px; }

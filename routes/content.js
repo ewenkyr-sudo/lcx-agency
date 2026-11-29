@@ -234,7 +234,7 @@ router.delete('/folders/:id', wrap(async (req, res) => {
 // ---------- fichiers ----------
 async function listFiles(req, c, where, vals) {
   const { rows } = await pool.query(
-    `SELECT f.id, f.model_id, f.folder_id, f.filename, f.mime, f.size, f.note, f.created_at, f.uploaded_by, u.display_name AS uploaded_by_name
+    `SELECT f.id, f.model_id, f.folder_id, f.filename, f.mime, f.size, f.note, f.created_at, f.updated_at, f.uploaded_by, u.display_name AS uploaded_by_name
      FROM content_files f LEFT JOIN users u ON u.id = f.uploaded_by WHERE f.agency_id = $1 AND ${where} ORDER BY f.created_at DESC LIMIT 2000`, [req.agencyId, ...vals]);
   return rows;
 }
@@ -346,6 +346,33 @@ router.post('/files/delete', wrap(async (req, res) => {
   for (const f of files) await storage.remove(f.key);
   res.json({ ok: true });
 }));
+// enregistrer un document modifié dans le CRM (Word, Excel, texte) : nouveau contenu, même fichier
+async function replaceContent(req, c, id, buf, mime) {
+  const [f] = await ownFiles(req, c, id, { write: true });
+  if (!buf || !buf.length) throw fail(400, 'Document vide');
+  const ext = (path.extname(f.key) || path.extname(f.filename)).toLowerCase();
+  const key = `a${req.agencyId}/content/${f.model_id}/${crypto.randomUUID()}${ext}`;
+  await storage.putBuffer(key, buf, mime || f.mime || 'application/octet-stream');
+  await pool.query('UPDATE content_files SET key = $2, size = $3, updated_at = NOW(), updated_by = $4 WHERE id = $1', [f.id, key, buf.length, req.user.id]);
+  await storage.remove(f.key).catch(() => {});
+  return { ok: true, size: buf.length };
+}
+router.put('/files/:id/content', express.raw({ type: () => true, limit: '60mb' }), wrap(async (req, res) => {
+  const c = await ctx(req);
+  res.json(await replaceContent(req, c, req.params.id, req.body, req.headers['content-type']));
+}));
+// Word : le CRM envoie le texte mis en forme (HTML), le serveur refait le .docx
+router.post('/files/:id/save-docx', wrap(async (req, res) => {
+  const c = await ctx(req);
+  const html = String(req.body?.html || '');
+  if (html.length > 10 * 1024 * 1024) throw fail(400, 'Document trop long');
+  const HTMLtoDOCX = require('html-to-docx');
+  const buf = await HTMLtoDOCX(`<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>${html}</body></html>`, null, {
+    font: 'Calibri', fontSize: 22, table: { row: { cantSplit: true } }, footer: false, header: false, pageNumber: false,
+  });
+  res.json(await replaceContent(req, c, req.params.id, Buffer.from(buf), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'));
+}));
+
 // le fichier lui-même (aperçu, lecture vidéo, téléchargement)
 router.get('/files/:id/raw', wrap(async (req, res) => {
   const c = await ctx(req);
@@ -357,7 +384,7 @@ router.get('/files/:id/raw', wrap(async (req, res) => {
   if (!s) throw fail(404, 'Fichier introuvable dans le stockage');
   res.setHeader('Content-Type', f.mime || s.type || 'application/octet-stream');
   if (s.size) res.setHeader('Content-Length', s.size);
-  res.setHeader('Cache-Control', 'private, max-age=3600');
+  res.setHeader('Cache-Control', 'private, no-cache');
   if (dl) res.setHeader('Content-Disposition', `attachment; filename="${safe}"; filename*=UTF-8''${encodeURIComponent(f.filename)}`);
   s.stream.pipe(res);
 }));
