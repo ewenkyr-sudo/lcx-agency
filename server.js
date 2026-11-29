@@ -543,6 +543,7 @@ app.get('/api/me', authMiddleware, async (req, res) => {
   // Get role from membership for active agency
   user.role = req.user.role;
   user.model_scope = req.modelScope || null;
+  user.no_settings = !!req.noSettings;
   user.agency_id = activeAgencyId;
 
   // Get all agencies this user belongs to
@@ -607,7 +608,7 @@ app.patch('/api/agency/language', authMiddleware, async (req, res) => {
 
 // ============ USERS CRUD (Admin only) ============
 app.get('/api/users', authMiddleware, adminOnly, async (req, res) => {
-  const { rows } = await pool.query('SELECT id, username, display_name, role, avatar_url, read_only, expires_at, agency_id, email, created_at, model_scope FROM users WHERE (agency_id = $1 OR agency_id IS NULL) ORDER BY role, display_name', [req.agencyId]);
+  const { rows } = await pool.query('SELECT id, username, display_name, role, avatar_url, read_only, expires_at, agency_id, email, created_at, model_scope, no_settings FROM users WHERE (agency_id = $1 OR agency_id IS NULL) ORDER BY role, display_name', [req.agencyId]);
   res.json(rows);
 });
 
@@ -621,8 +622,9 @@ app.put('/api/users/:id/model-scope', authMiddleware, adminOnly, async (req, res
     const { rows } = await pool.query('SELECT id FROM models WHERE id = ANY($1::int[]) AND (agency_id = $2 OR agency_id IS NULL)', [clean, req.agencyId]);
     val = JSON.stringify(rows.map(r => r.id));
   }
-  if (Number(req.params.id) === req.user.id && val) return res.status(400).json({ error: 'Tu ne peux pas limiter ton propre compte' });
-  const { rowCount } = await pool.query('UPDATE users SET model_scope = $1::jsonb WHERE id = $2 AND (agency_id = $3 OR agency_id IS NULL)', [val, req.params.id, req.agencyId]);
+  const noSettings = !val && !!req.body?.no_settings;
+  if (Number(req.params.id) === req.user.id && (val || noSettings)) return res.status(400).json({ error: 'Tu ne peux pas limiter ton propre compte' });
+  const { rowCount } = await pool.query('UPDATE users SET model_scope = $1::jsonb, no_settings = $4 WHERE id = $2 AND (agency_id = $3 OR agency_id IS NULL)', [val, req.params.id, req.agencyId, noSettings]);
   if (!rowCount) return res.status(404).json({ error: 'Utilisateur introuvable' });
   res.json({ ok: true });
 });

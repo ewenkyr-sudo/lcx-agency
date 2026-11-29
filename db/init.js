@@ -165,6 +165,7 @@ async function initDB() {
     );
     ALTER TABLE active_sessions ADD COLUMN IF NOT EXISTS agency_id INTEGER;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS no_settings BOOLEAN DEFAULT false;
 
     -- Activity log
     CREATE TABLE IF NOT EXISTS activity_log (

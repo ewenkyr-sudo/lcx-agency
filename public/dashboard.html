@@ -1429,7 +1429,8 @@ function applyRoleBasedAccess() {
   // Accounts section: only visible to user "ewen" (feature in progress)
   var showAccounts = currentUser.username === 'ewen';
   const adminNav = ['nav-principal', 'nav-teams', 'nav-tools'].concat(showAccounts ? ['nav-accounts'] : []).concat(['nav-admin']);
-  const adminSections = ['dashboard', 'planning', 'tasks', 'content', 'models', 'chatters', 'outreach', 'va', 'stats', 'coaching', 'performances', 'analytics', 'reveal', 'onlyfans', 'telegram', 'mym', 'sfs', 'autopost', 'finance', 'activity-log'].concat(showAccounts ? ['accounts'] : []).concat(['settings']);
+  // bras droit : tout, sauf les Paramètres du CRM
+  const adminSections = ['dashboard', 'planning', 'tasks', 'content', 'models', 'chatters', 'outreach', 'va', 'stats', 'coaching', 'performances', 'analytics', 'reveal', 'onlyfans', 'telegram', 'mym', 'sfs', 'autopost', 'finance', 'activity-log'].concat(showAccounts ? ['accounts'] : []).concat(currentUser.no_settings ? [] : ['settings']);
   // In student_owned agencies, super_admin also gets student sections
   const studentOwnedNav = ['nav-principal', 'nav-student', 'nav-tools', 'nav-admin'];
   const studentOwnedSections = ['dashboard', 'student-home', 'student-outreach', 'student-planning', 'student-tasks', 'student-recruits', 'student-models', 'student-revenue', 'student-messages', 'student-resources', 'student-objectives', 'student-analytics', 'stats', 'finance', 'settings'];
@@ -1475,7 +1476,7 @@ function applyRoleBasedAccess() {
   if (isPartner()) {
     ['nav-principal', 'nav-teams', 'nav-tools', 'nav-accounts', 'nav-student', 'nav-admin', 'nav-platform'].forEach(id => {
       const el = document.getElementById(id);
-      if (el) el.style.display = (id === 'nav-teams' || id === 'nav-tools') ? '' : 'none';
+      if (el) el.style.display = (id === 'nav-principal' || id === 'nav-teams' || id === 'nav-tools') ? '' : 'none';
     });
     document.querySelectorAll('[data-section]').forEach(item => {
       item.style.display = PARTNER_SECTIONS.includes(item.getAttribute('data-section')) ? '' : 'none';

@@ -3,6 +3,17 @@ const pool = require('../db/pool');
 const scope = require('../services/scope');
 const JWT_SECRET = process.env.JWT_SECRET;
 
+// routes des Paramètres du CRM (réglages de l'agence, équipe, notifications, sécurité, export)
+function isSettingsRoute(req) {
+  const p = (req.baseUrl || '') + (req.path || '');
+  const m = req.method;
+  if (/^\/api\/admin\//.test(p) && !/^\/api\/admin\/(refresh-followers|import-csv)$/.test(p)) return true;
+  if (/^\/api\/(settings|agency)$/.test(p) && m !== 'GET') return true;
+  if (/^\/api\/users(\/|$)/.test(p) && m !== 'GET') return true;
+  if (/^\/api\/(backup|stripe|billing|agencies)(\/|$)/.test(p) && m !== 'GET') return true;
+  return false;
+}
+
 function authMiddleware(req, res, next) {
   const token = req.cookies.token || req.headers.authorization?.replace('Bearer ', '');
   if (!token) return res.status(401).json({ error: 'Non authentifié' });
@@ -50,6 +61,11 @@ function authMiddleware(req, res, next) {
         req.modelScope = user.model_scope.map(Number).filter(n => Number.isInteger(n));
         req.user.model_scope = req.modelScope;
       }
+
+      // Bras droit : admin sur toutes les modèles, mais pas les réglages du CRM (Paramètres)
+      req.noSettings = !!user.no_settings && ['admin', 'super_admin'].includes(activeRole) && !req.modelScope;
+      req.user.no_settings = req.noSettings;
+      if (req.noSettings && isSettingsRoute(req)) return res.status(403).json({ error: 'Les réglages du CRM sont réservés au compte principal' });
 
       // Check subscription status — platform_admin bypasses
       if (activeRole !== 'platform_admin' && activeAgencyId) {
