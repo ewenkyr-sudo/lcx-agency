@@ -65,6 +65,8 @@ function authMiddleware(req, res, next) {
       // Bras droit : admin sur toutes les modèles, mais pas les réglages du CRM (Paramètres)
       req.noSettings = !!user.no_settings && ['admin', 'super_admin'].includes(activeRole) && !req.modelScope;
       req.user.no_settings = req.noSettings;
+      // onglet Accounts (comptes TikTok / Instagram et leurs accès) : le compte principal + ceux qui ont reçu l'accès
+      req.user.accounts_access = user.username === 'ewen' || (!!user.accounts_access && ['admin', 'super_admin'].includes(activeRole));
       if (req.noSettings && isSettingsRoute(req)) return res.status(403).json({ error: 'Les réglages du CRM sont réservés au compte principal' });
 
       // Check subscription status — platform_admin bypasses
