@@ -163,6 +163,8 @@ async function initDB() {
       connected_at TIMESTAMPTZ DEFAULT NOW(),
       UNIQUE(user_id)
     );
+    ALTER TABLE active_sessions ADD COLUMN IF NOT EXISTS agency_id INTEGER;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ;
 
     -- Activity log
     CREATE TABLE IF NOT EXISTS activity_log (
