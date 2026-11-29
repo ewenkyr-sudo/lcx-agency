@@ -67,7 +67,7 @@ function renderSettings() {
         <select onchange="changeUserRole(${u.id}, this.value)" class="form-input" style="padding:6px 10px;font-size:12px;width:100%;background:var(--bg-elevated)" ${u.id === currentUser.id ? 'disabled' : ''}>
           ${Object.entries(roleLabels).map(([k,v]) => `<option value="${k}" ${u.role === k ? 'selected' : ''}>${v}</option>`).join('')}
         </select>
-        ${['admin', 'super_admin'].includes(u.role) && u.id !== currentUser.id && !isPartner() ? `<button class="btn btn-secondary" style="margin-top:6px;padding:4px 8px;font-size:11px;width:100%" onclick="openModelScope(${u.id})" title="Associé : ne voit que certaines modèles">${Array.isArray(u.model_scope) ? '🔒 ' + u.model_scope.length + ' modèle(s)' : 'Modèles : toutes'}</button>` : ''}
+        ${['admin', 'super_admin'].includes(u.role) && u.id !== currentUser.id && !isPartner() ? `<button class="btn btn-secondary" style="margin-top:6px;padding:4px 8px;font-size:11px;width:100%" onclick="openModelScope(${u.id})" title="Associé : ne voit que certaines modèles">${Array.isArray(u.model_scope) ? '🔒 Associé · ' + u.model_scope.length + ' modèle(s)' : u.no_settings ? '🤝 Bras droit' : 'Accès : complet'}</button>` : ''}
       </td>
       <td data-label="${t('settings.email_col')}" class="mc-half">
         <div style="display:flex;gap:4px;align-items:center;width:100%">
@@ -431,9 +431,9 @@ function openModelScope(userId) {
   div.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:2000;display:flex;align-items:center;justify-content:center;padding:16px';
   div.innerHTML = '<div class="panel" style="max-width:420px;width:100%;padding:20px">'
     + '<div style="font-weight:700;font-size:16px;margin-bottom:4px">Accès de ' + esc(u.display_name) + '</div>'
-    + '<div style="font-size:13px;color:var(--text-tertiary);margin-bottom:14px">Associé : il ne verra que ces modèles (fiche, cockpit, Stats Reveal, Stats OnlyFans, Stats Telegram, Stats MyM, Finances, Auto-post, shifts). Il n\'aura pas accès aux réglages de l\'agence ni à l\'équipe.</div>'
-    + '<label style="display:flex;gap:8px;align-items:center;margin-bottom:10px;font-weight:600"><input type="radio" name="scope-mode" value="all"' + (scope ? '' : ' checked') + '> Toutes les modèles (admin complet)</label>'
-    + '<label style="display:flex;gap:8px;align-items:center;margin-bottom:8px;font-weight:600"><input type="radio" name="scope-mode" value="some"' + (scope ? ' checked' : '') + '> Seulement :</label>'
+    + '<label class="scope-opt"><input type="radio" name="scope-mode" value="all"' + (!scope && !u.no_settings ? ' checked' : '') + '><span><b>Admin complet</b><br><span>Tout le CRM, réglages compris</span></span></label>'
+    + '<label class="scope-opt"><input type="radio" name="scope-mode" value="right"' + (!scope && u.no_settings ? ' checked' : '') + '><span><b>Bras droit</b><br><span>Tout sur toutes les modèles et l\'équipe, sauf les Paramètres du CRM (réglages de l\'agence, comptes de l\'équipe, notifications, sécurité)</span></span></label>'
+    + '<label class="scope-opt" style="margin-bottom:8px"><input type="radio" name="scope-mode" value="some"' + (scope ? ' checked' : '') + '><span><b>Associé</b><br><span>Seulement les modèles cochées (fiche, contenu, stats, finances, SFS, auto-post), sans l\'équipe ni les réglages :</span></span></label>'
     + '<div style="display:grid;gap:6px;padding-left:24px;margin-bottom:16px">' + allModels.map(function(m) {
         return '<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" class="scope-model" value="' + m.id + '"' + (scope && scope.indexOf(m.id) >= 0 ? ' checked' : '') + ' onchange="document.querySelector(\'input[name=scope-mode][value=some]\').checked=true"> ' + esc(m.name) + '</label>';
       }).join('') + '</div>'
@@ -448,11 +448,11 @@ async function saveModelScope(userId) {
   var ids = Array.from(document.querySelectorAll('.scope-model:checked')).map(function(c) { return Number(c.value); });
   if (mode === 'some' && !ids.length) return showToast('Coche au moins une modèle', 'error');
   var res = await fetch('/api/users/' + userId + '/model-scope', { method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model_ids: mode === 'all' ? null : ids }) });
+    body: JSON.stringify({ model_ids: mode === 'some' ? ids : null, no_settings: mode === 'right' }) });
   var j = await res.json().catch(function() { return {}; });
   if (!res.ok) return showToast(j.error || 'Erreur', 'error');
   document.getElementById('scope-modal').remove();
-  showToast(mode === 'all' ? 'Accès complet rétabli' : 'Accès limité à ' + ids.length + ' modèle(s)', 'success');
+  showToast(mode === 'all' ? 'Admin complet' : mode === 'right' ? 'Bras droit : tout sauf les réglages' : 'Accès limité à ' + ids.length + ' modèle(s)', 'success');
   await loadSettings();
   renderSettings();
 }
