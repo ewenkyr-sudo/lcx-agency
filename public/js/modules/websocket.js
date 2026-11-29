@@ -224,7 +224,7 @@ function updateOnlineUI() {
       return '<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--border)">'
         + '<div style="position:relative">' + av + '<span style="position:absolute;bottom:0;right:0;width:10px;height:10px;background:' + (on ? 'var(--green)' : '#71717a') + ';border-radius:50%;border:2px solid var(--bg2)"></span></div>'
         + '<div style="flex:1;min-width:0"><div style="font-size:13px;font-weight:600' + (on ? '' : ';color:var(--text-secondary)') + '">' + esc(u.display_name) + '</div><div style="font-size:11px;color:var(--text-tertiary)">' + esc(ROLE_FR[u.role] || u.role || '') + '</div></div>'
-        + (on ? '<span style="font-size:11px;color:var(--green);white-space:nowrap">en ligne · ' + timeSince(u.connected_at) + '</span>'
+        + (on ? '<span style="font-size:11px;color:var(--green);white-space:nowrap">' + (ago(u.connected_at) === 'à l\'instant' ? 'en ligne' : 'en ligne depuis ' + ago(u.connected_at)) + '</span>'
               : '<span style="font-size:11px;color:var(--text-tertiary);white-space:nowrap">vu ' + (ago(u.last_seen_at) === 'à l\'instant' ? 'à l\'instant' : 'il y a ' + ago(u.last_seen_at)) + '</span>')
         + '</div>';
     };
