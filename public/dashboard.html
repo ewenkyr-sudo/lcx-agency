@@ -69,6 +69,9 @@
     <div class="nav-item" data-section="content" onclick="switchSection(event)">
       <span class="nav-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg></span> <span>Contenu</span>
     </div>
+    <div class="nav-item" data-section="my-stats" onclick="switchSection(event)">
+      <span class="nav-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg></span> <span>Mes stats</span>
+    </div>
   </div>
 
   <div id="nav-teams" class="nav-section">
@@ -617,6 +620,12 @@
   <div class="section" id="section-student-resources"></div>
   <div class="section" id="section-student-objectives"></div>
   <div class="section" id="section-student-analytics"></div>
+
+  <!-- MES STATS (comptes Modèle) -->
+  <div class="section" id="section-my-stats">
+    <div class="page-header"><div><div class="page-title">Mes stats</div><div class="page-subtitle">Tes revenus, tes meilleurs fans, tes liens et tes paiements</div></div></div>
+    <div id="my-stats-content"></div>
+  </div>
 
   <!-- REVEAL API SECTION -->
   <div class="section" id="section-reveal">
@@ -1449,7 +1458,7 @@ function applyRoleBasedAccess() {
     admin: isStudentAgency ? studentOwnedSections : adminSections,
     super_admin: isStudentAgency ? studentOwnedSections : adminSections,
     platform_admin: adminSections,
-    model: ['planning', 'tasks', 'content'],
+    model: ['planning', 'tasks', 'content', 'my-stats'],
     chatter: ['planning', 'tasks', 'content', 'chatters'],
     outreach: ['planning', 'tasks', 'content', 'outreach'],
     va: ['planning', 'tasks', 'content', 'va'],
@@ -1483,6 +1492,12 @@ function applyRoleBasedAccess() {
     });
     const first = document.querySelector('.nav-item[data-section="models"]');
     if (first) setTimeout(() => first.click(), 0);
+  }
+
+  // Modèle : on ouvre directement sur ses stats
+  if (role === 'model') {
+    const mine = document.querySelector('.nav-item[data-section="my-stats"]');
+    if (mine) setTimeout(() => mine.click(), 0);
   }
 
   // Hide action buttons for non-admin
@@ -1535,6 +1550,7 @@ function switchSection(e) {
     'performances': renderPerformances,
     'analytics': renderAnalytics,
     'reveal': renderReveal,
+    'my-stats': renderMyStats,
     'sfs': renderSfs,
     'content': renderContent,
     'telegram': renderTelegram,
@@ -1993,6 +2009,7 @@ var origSwitchSection = typeof switchSection === 'function' ? switchSection : nu
 <script src="/js/modules/mym.js"></script>
 <script src="/js/modules/onlyfans.js"></script>
 <script src="/js/modules/platforms.js"></script>
+<script src="/js/modules/my-stats.js"></script>
 <script src="/js/modules/sfs.js"></script>
 <script src="/js/modules/content.js"></script>
 <script src="/js/modules/autopost.js"></script>

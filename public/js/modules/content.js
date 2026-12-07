@@ -445,7 +445,7 @@ function ctRename(i) {
 // ---------- comptes des modèles ----------
 function ctModelUsers() {
   ctApi('GET', '/model-users').then(function(users) {
-    ctModal('Comptes des modèles', users.length ? '<div style="font-size:13px;color:var(--text-tertiary);margin-bottom:10px">Relie le compte CRM de chaque modèle à sa fiche : elle verra et remplira seulement sa bibliothèque.</div>'
+    ctModal('Comptes des modèles', users.length ? '<div style="font-size:13px;color:var(--text-tertiary);margin-bottom:10px">Relie le compte CRM de chaque modèle à sa fiche : elle verra et remplira seulement sa bibliothèque, et verra ses stats dans « Mes stats ».</div>'
       + users.map(function(u) {
         var mine = (u.models || []).map(Number);
         return '<div style="display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border-default, rgba(255,255,255,.06))"><div style="flex:1"><b>' + ctEsc(u.display_name || u.username) + '</b><div style="font-size:11px;color:var(--text-tertiary)">@' + ctEsc(u.username) + '</div></div>'
