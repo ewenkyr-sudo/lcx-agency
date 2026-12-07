@@ -636,6 +636,9 @@ app.post('/api/users', authMiddleware, adminOnly, sensitiveRL, async (req, res) 
   try {
     const { rows } = await pool.query('INSERT INTO users (username, password, display_name, role, agency_id) VALUES ($1, $2, $3, $4, $5) RETURNING id', [username, hash, display_name, role, req.agencyId]);
     const newId = rows[0].id;
+    // membre de l'agence (le rôle lu à la connexion et les listes viennent de agency_memberships)
+    await pool.query('INSERT INTO agency_memberships (user_id, agency_id, role, is_active, created_by_user_id) VALUES ($1, $2, $3, true, $4) ON CONFLICT (user_id, agency_id) DO UPDATE SET role = $3, is_active = true',
+      [newId, req.agencyId, role, req.user.id]).catch(e => console.error('membership:', e.message));
     // Auto-créer l'entrée student si rôle élève
     if (role === 'student') {
       await pool.query('INSERT INTO students (user_id, name, program, start_date, status, agency_id) VALUES ($1, $2, $3, $4, $5, $6)', [newId, display_name, 'starter', new Date().toISOString().split('T')[0], 'active', req.agencyId]);
@@ -1064,7 +1067,9 @@ app.put('/api/settings', authMiddleware, adminOnly, async (req, res) => {
 app.put('/api/users/:id/role', authMiddleware, adminOnly, async (req, res) => {
   const { role } = req.body;
   if (parseInt(req.params.id) === req.user.id) return res.status(400).json({ error: 'Tu ne peux pas changer ton propre rôle' });
-  await pool.query('UPDATE users SET role = $1 WHERE id = $2 AND agency_id = $3', [role, req.params.id, req.agencyId]);
+  const { rowCount } = await pool.query('UPDATE users SET role = $1 WHERE id = $2 AND agency_id = $3', [role, req.params.id, req.agencyId]);
+  // le rôle lu à la connexion vient de agency_memberships : on le garde aligné
+  if (rowCount) await pool.query('UPDATE agency_memberships SET role = $1 WHERE user_id = $2 AND agency_id = $3', [role, req.params.id, req.agencyId]).catch(() => {});
   res.json({ ok: true });
 });
 

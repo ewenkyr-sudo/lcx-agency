@@ -1037,6 +1037,11 @@ async function migrateToMultiMembership() {
       ON CONFLICT (user_id, agency_id) DO NOTHING
     `);
     if (rowCount > 0) console.log('Migrated ' + rowCount + ' users to agency_memberships');
+    // comptes passés en « Modèle » après coup : le changement de rôle ne suivait pas dans agency_memberships
+    await pool.query(`
+      UPDATE agency_memberships am SET role = 'model' FROM users u
+      WHERE am.user_id = u.id AND am.agency_id = u.agency_id AND u.role = 'model' AND am.role <> 'model'
+    `).catch(function() {});
 
     // 4. Backfill agency_metadata for existing agencies (idempotent)
     await pool.query(`
