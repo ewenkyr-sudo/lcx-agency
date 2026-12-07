@@ -393,13 +393,14 @@ router.get('/files/:id/raw', wrap(async (req, res) => {
 router.get('/model-users', wrap(async (req, res) => {
   const c = await ctx(req);
   if (!c.admin || req.modelScope) throw fail(403, 'Réservé au compte principal');
+  // un compte créé avant la synchro des membres peut ne pas avoir de ligne agency_memberships : on prend aussi users.role
   const { rows } = await pool.query(
     `SELECT u.id, u.display_name, u.username,
        COALESCE((SELECT json_agg(cm.model_id) FROM content_model_users cm WHERE cm.user_id = u.id), '[]') AS models
-     FROM users u JOIN agency_memberships am ON am.user_id = u.id AND am.agency_id = $1 AND am.is_active = true
-     WHERE am.role = 'model' ORDER BY u.display_name`, [req.agencyId]).catch(async () => pool.query(
-    `SELECT u.id, u.display_name, u.username, COALESCE((SELECT json_agg(cm.model_id) FROM content_model_users cm WHERE cm.user_id = u.id), '[]') AS models
-     FROM users u WHERE u.role = 'model' AND (u.agency_id = $1 OR u.current_agency_id = $1) ORDER BY u.display_name`, [req.agencyId]));
+     FROM users u LEFT JOIN agency_memberships am ON am.user_id = u.id AND am.agency_id = $1
+     WHERE (am.agency_id IS NOT NULL OR u.agency_id = $1 OR u.current_agency_id = $1)
+       AND COALESCE(am.is_active, true) AND (COALESCE(am.role, u.role) = 'model' OR u.role = 'model')
+     ORDER BY u.display_name`, [req.agencyId]);
   res.json(rows);
 }));
 router.put('/model-users/:uid', wrap(async (req, res) => {
