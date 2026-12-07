@@ -22,6 +22,16 @@ const safe = (q, v) => pool.query(q, v).then(r => r.rows).catch(e => { if (/does
 
 router.get('/summary', authMiddleware, adminOnly, async (req, res) => {
   try {
+    res.json(await buildSummary(req));
+  } catch (e) {
+    console.error('[PLATFORMS]', e);
+    res.status(500).json({ error: 'Erreur : ' + e.message });
+  }
+});
+
+// aussi utilisé par « Mes stats » (comptes Modèle), avec req.modelScope = ses modèles
+async function buildSummary(req) {
+  {
     const today = parisDate(0), yest = parisDate(-1);
     const month = today.slice(0, 8) + '01';
     // période choisie (par défaut : le mois en cours)
@@ -129,16 +139,14 @@ router.get('/summary', authMiddleware, adminOnly, async (req, res) => {
       rows.filter(inP).forEach(r => { const b = by[r.d] = by[r.d] || { ...z }; for (const [mk, col] of Object.entries(MEAS)) b[mk] += Number(r[col] || 0); });
       Object.entries(by).forEach(([d, v]) => daily.push({ d, platform: k, ...v }));
     }
-    res.json({
+    return {
       today, yesterday: yest, month, from: pFrom, to: pTo, days,
       platforms, total, daily,
       models: Object.values(models).filter(m => m.total.ttc > 0 || m.total.net > 0 || m.subs > 0).sort((x, y) => y.total.ttc - x.total.ttc),
       mym_note: MYM_TTC_NOTE, usd_eur: usdEur,
-    });
-  } catch (e) {
-    console.error('[PLATFORMS]', e);
-    res.status(500).json({ error: 'Erreur : ' + e.message });
+    };
   }
-});
+}
 
+router.buildSummary = buildSummary;
 module.exports = router;

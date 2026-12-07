@@ -4385,7 +4385,12 @@ var FAN_SILENT_DAYS = 30;
 var FAN_AT_RISK_DAYS = 7;
 var FAN_NEW_DAYS = 7;
 
-app.get('/api/fans', authMiddleware, async (req, res) => {
+// Fan CRM : réservé à l'équipe. Un compte Modèle voit ses meilleurs fans dans « Mes stats », sans les notes de l'équipe ni les fans des autres modèles.
+function notModel(req, res, next) {
+  if (req.user && req.user.role === 'model') return res.status(403).json({ error: 'Accès refusé' });
+  next();
+}
+app.get('/api/fans', authMiddleware, notModel, async (req, res) => {
   try {
     var { model_id, platform, tag, is_important, search, segment, sort, limit, offset } = req.query;
     var lim = Math.min(parseInt(limit) || 50, 200);
@@ -4428,7 +4433,7 @@ app.get('/api/fans', authMiddleware, async (req, res) => {
   } catch(e) { console.error('Fans list error:', e.message); res.json({ fans: [], total: 0, stats: {} }); }
 });
 
-app.get('/api/fans/:id', authMiddleware, async (req, res) => {
+app.get('/api/fans/:id', authMiddleware, notModel, async (req, res) => {
   try {
     var fan = (await pool.query('SELECT f.*, m.name as model_name FROM fans f JOIN models m ON f.model_id = m.id WHERE f.id = $1 AND f.agency_id = $2', [req.params.id, req.agencyId])).rows[0];
     if (!fan) return res.status(404).json({ error: 'Fan non trouvé' });
@@ -4437,7 +4442,7 @@ app.get('/api/fans/:id', authMiddleware, async (req, res) => {
   } catch(e) { res.status(500).json({ error: 'Erreur serveur' }); }
 });
 
-app.post('/api/fans', authMiddleware, async (req, res) => {
+app.post('/api/fans', authMiddleware, notModel, async (req, res) => {
   var { model_id, platform, username, display_name, total_spent, tags, notes, is_important } = req.body;
   if (!model_id || !username) return res.status(400).json({ error: 'Modèle et username requis' });
   try {
@@ -4451,7 +4456,7 @@ app.post('/api/fans', authMiddleware, async (req, res) => {
   }
 });
 
-app.put('/api/fans/:id', authMiddleware, async (req, res) => {
+app.put('/api/fans/:id', authMiddleware, notModel, async (req, res) => {
   var { display_name, total_spent, tags, notes, is_important, subscription_status, subscription_expires_at } = req.body;
   try {
     await pool.query(
@@ -4461,12 +4466,12 @@ app.put('/api/fans/:id', authMiddleware, async (req, res) => {
   } catch(e) { res.status(500).json({ error: 'Erreur serveur' }); }
 });
 
-app.delete('/api/fans/:id', authMiddleware, async (req, res) => {
+app.delete('/api/fans/:id', authMiddleware, notModel, async (req, res) => {
   await pool.query('DELETE FROM fans WHERE id = $1 AND agency_id = $2', [req.params.id, req.agencyId]);
   res.json({ ok: true });
 });
 
-app.post('/api/fans/:id/interactions', authMiddleware, async (req, res) => {
+app.post('/api/fans/:id/interactions', authMiddleware, notModel, async (req, res) => {
   var { interaction_type, amount, content } = req.body;
   if (!interaction_type) return res.status(400).json({ error: 'Type requis' });
   try {
@@ -4483,7 +4488,7 @@ app.post('/api/fans/:id/interactions', authMiddleware, async (req, res) => {
   } catch(e) { res.status(500).json({ error: 'Erreur serveur' }); }
 });
 
-app.delete('/api/fans/:id/interactions/:interactionId', authMiddleware, async (req, res) => {
+app.delete('/api/fans/:id/interactions/:interactionId', authMiddleware, notModel, async (req, res) => {
   await pool.query('DELETE FROM fan_interactions WHERE id = $1 AND fan_id = $2', [req.params.interactionId, req.params.id]);
   res.json({ ok: true });
 });
@@ -4556,7 +4561,7 @@ function parseCSVLine(line) {
   return result;
 }
 
-app.get('/api/fans/stats/:modelId', authMiddleware, async (req, res) => {
+app.get('/api/fans/stats/:modelId', authMiddleware, notModel, async (req, res) => {
   try {
     var aid = req.agencyId;
     var mid = req.params.modelId;
@@ -5030,6 +5035,7 @@ app.use('/api/wysper', require('./routes/wysper'));
 app.use('/api/mym', require('./routes/mym'));
 app.use('/api/onlyfans', require('./routes/onlyfans'));
 app.use('/api/platforms', require('./routes/platforms'));
+app.use('/api/my-stats', require('./routes/my-stats'));
 app.use('/api/sfs', require('./routes/sfs'));
 app.use('/api/tiktok-accounts', require('./routes/tiktok-accounts'));
 app.use('/api/content', require('./routes/content'));
