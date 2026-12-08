@@ -544,6 +544,7 @@ app.get('/api/me', authMiddleware, async (req, res) => {
   user.role = req.user.role;
   user.model_scope = req.modelScope || null;
   user.no_settings = !!req.noSettings;
+  user.accounts_access = !!req.user.accounts_access;
   user.agency_id = activeAgencyId;
 
   // Get all agencies this user belongs to
@@ -608,7 +609,7 @@ app.patch('/api/agency/language', authMiddleware, async (req, res) => {
 
 // ============ USERS CRUD (Admin only) ============
 app.get('/api/users', authMiddleware, adminOnly, async (req, res) => {
-  const { rows } = await pool.query('SELECT id, username, display_name, role, avatar_url, read_only, expires_at, agency_id, email, created_at, model_scope, no_settings FROM users WHERE (agency_id = $1 OR agency_id IS NULL) ORDER BY role, display_name', [req.agencyId]);
+  const { rows } = await pool.query('SELECT id, username, display_name, role, avatar_url, read_only, expires_at, agency_id, email, created_at, model_scope, no_settings, accounts_access FROM users WHERE (agency_id = $1 OR agency_id IS NULL) ORDER BY role, display_name', [req.agencyId]);
   res.json(rows);
 });
 
@@ -623,6 +624,10 @@ app.put('/api/users/:id/model-scope', authMiddleware, adminOnly, async (req, res
     val = JSON.stringify(rows.map(r => r.id));
   }
   const noSettings = !val && !!req.body?.no_settings;
+  if (req.body?.accounts_access !== undefined) {
+    if (!req.user.accounts_access) return res.status(403).json({ error: 'Accès refusé' });
+    await pool.query('UPDATE users SET accounts_access = $1 WHERE id = $2 AND (agency_id = $3 OR agency_id IS NULL)', [!!req.body.accounts_access && !val, req.params.id, req.agencyId]);
+  }
   if (Number(req.params.id) === req.user.id && (val || noSettings)) return res.status(400).json({ error: 'Tu ne peux pas limiter ton propre compte' });
   const { rowCount } = await pool.query('UPDATE users SET model_scope = $1::jsonb, no_settings = $4 WHERE id = $2 AND (agency_id = $3 OR agency_id IS NULL)', [val, req.params.id, req.agencyId, noSettings]);
   if (!rowCount) return res.status(404).json({ error: 'Utilisateur introuvable' });
@@ -4289,6 +4294,7 @@ app.get('/api/agency-accounts', authMiddleware, async (req, res) => {
 });
 
 app.post('/api/agency-accounts', authMiddleware, adminOnly, async (req, res) => {
+  if (!req.user.accounts_access) return res.status(403).json({ error: 'Accès aux comptes non autorisé' });
   var { handle, platform, category, assigned_to_id, purpose } = req.body;
   if (!handle) return res.status(400).json({ error: 'Handle requis' });
   var cleanHandle = handle.trim().replace(/^@/, '');
@@ -4326,6 +4332,7 @@ app.post('/api/agency-accounts', authMiddleware, adminOnly, async (req, res) => 
 });
 
 app.put('/api/agency-accounts/:id', authMiddleware, adminOnly, async (req, res) => {
+  if (!req.user.accounts_access) return res.status(403).json({ error: 'Accès aux comptes non autorisé' });
   var { handle, platform, category, assigned_to_id, purpose, status } = req.body;
   await pool.query('UPDATE agency_accounts SET handle=COALESCE($1,handle), platform=COALESCE($2,platform), category=COALESCE($3,category), assigned_to_id=$4, purpose=COALESCE($5,purpose), status=COALESCE($6,status) WHERE id=$7 AND agency_id=$8',
     [handle, platform, category, assigned_to_id||null, purpose, status, req.params.id, req.agencyId]);
@@ -4333,6 +4340,7 @@ app.put('/api/agency-accounts/:id', authMiddleware, adminOnly, async (req, res) 
 });
 
 app.delete('/api/agency-accounts/:id', authMiddleware, adminOnly, async (req, res) => {
+  if (!req.user.accounts_access) return res.status(403).json({ error: 'Accès aux comptes non autorisé' });
   await pool.query('DELETE FROM agency_accounts WHERE id = $1 AND agency_id = $2', [req.params.id, req.agencyId]);
   res.json({ ok: true });
 });

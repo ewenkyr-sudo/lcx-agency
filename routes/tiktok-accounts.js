@@ -7,7 +7,7 @@ const { authMiddleware, adminOnly } = require('../middlewares/auth');
 const router = express.Router();
 router.use(authMiddleware, adminOnly, (req, res, next) => {
   // les accès ne sont jamais visibles depuis un compte partenaire
-  if (req.modelScope) return res.status(403).json({ error: 'Réservé au compte principal' });
+  if (req.modelScope || !req.user.accounts_access) return res.status(403).json({ error: 'Accès aux comptes non autorisé' });
   next();
 });
 const wrap = fn => (req, res) => fn(req, res).catch(e => {
