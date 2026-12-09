@@ -10,6 +10,23 @@ const { WebSocketServer } = require('ws');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 
+// Express 4 ne rattrape pas les erreurs des routes async : une requête qui plante
+// (ex. date invalide envoyée à Postgres) faisait tomber tout le serveur (502).
+// On fait passer ces erreurs au gestionnaire d'erreurs en bas du fichier.
+(function patchAsyncErrors() {
+  const Layer = require('express/lib/router/layer');
+  const orig = Layer.prototype.handle_request;
+  Layer.prototype.handle_request = function (req, res, next) {
+    const fn = this.handle;
+    if (fn.length > 3) return orig.call(this, req, res, next);
+    try {
+      const r = fn(req, res, next);
+      if (r && typeof r.catch === 'function') r.catch(next);
+    } catch (e) { next(e); }
+  };
+})();
+process.on('unhandledRejection', e => console.error('[unhandledRejection]', e));
+
 const app = express();
 const PORT = process.env.PORT || 3000;
 if (!process.env.JWT_SECRET) {
@@ -5051,6 +5068,16 @@ app.get('*', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'login.html'));
 });
 // ============ START ============
+// gestionnaire d'erreurs global (routes async comprises, voir patchAsyncErrors en haut)
+app.use((err, req, res, next) => {
+  console.error('[ERROR]', req.method, req.originalUrl, err && err.message);
+  if (res.headersSent) return next(err);
+  const st = Number(err && (err.status || err.statusCode));
+  if (st >= 400 && st < 500) return res.status(st).json({ error: err.expose ? err.message : 'Requête invalide' });
+  const bad = err && ['22007', '22008', '22P02'].includes(err.code);
+  res.status(bad ? 400 : 500).json({ error: bad ? 'Donnée invalide' : 'Erreur serveur' });
+});
+
 async function start() {
   await initDB();
   await seedData();
