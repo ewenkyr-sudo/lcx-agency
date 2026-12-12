@@ -1483,6 +1483,7 @@ body.ct-noselect, body.ct-noselect * { user-select: none !important; -webkit-use
 .plat-seg { display: inline-flex; background: var(--bg-elevated, #18181b); border: 1px solid var(--border-default, rgba(255,255,255,.08)); border-radius: 9px; padding: 3px; gap: 2px; }
 .plat-seg button { background: none; border: 0; color: var(--text-secondary, #a1a1aa); font: inherit; font-size: 13px; font-weight: 600; padding: 5px 14px; border-radius: 7px; cursor: pointer; }
 .plat-seg button.on { background: var(--accent-blue, #3b82f6); color: #fff; }
+.plat-seg.soft button.on { background: rgba(255,255,255,.1); color: #fafafa; }
 .plat-periods { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 12px; }
 .plat-dates { display: inline-flex; align-items: center; gap: 6px; margin-left: 4px; padding: 3px 8px; border-radius: 9px; border: 1px solid var(--border-default, rgba(255,255,255,.08)); }
 .plat-dates.on { border-color: var(--accent-blue, #3b82f6); background: rgba(59,130,246,.08); }
