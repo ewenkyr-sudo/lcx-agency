@@ -16,12 +16,13 @@ var PLAT_PRESETS = [['today', 'Aujourd\'hui'], ['yesterday', 'Hier'], ['7d', '7 
 var plat = (function() { try { return JSON.parse(localStorage.getItem('platDash') || '') || {}; } catch (e) { return {}; } })();
 plat.mode = PLAT_MEAS[plat.mode] ? plat.mode : 'ttc';
 plat.preset = plat.preset || 'month';
+plat.cmpView = plat.cmpView === 'daily' ? 'daily' : 'cumul';
 
 function platGo(section) {
   var n = document.querySelector('.nav-item[data-section="' + section + '"]');
   if (n) n.click();
 }
-function platSave() { try { localStorage.setItem('platDash', JSON.stringify({ mode: plat.mode, preset: plat.preset, from: plat.from, to: plat.to })); } catch (e) {} }
+function platSave() { try { localStorage.setItem('platDash', JSON.stringify({ mode: plat.mode, preset: plat.preset, from: plat.from, to: plat.to, cmpView: plat.cmpView })); } catch (e) {} }
 function platYmd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 function platRange(preset) {
   var t = new Date(), d = function(off) { var x = new Date(t); x.setDate(x.getDate() + off); return platYmd(x); };
@@ -53,6 +54,7 @@ function platPeriodLabel(o) {
 function platDashWidget() {
   var box = document.getElementById('dashboard-platforms');
   if (!box) return;
+  platCmpLoad();
   var r = platRange(plat.preset);
   if (box.dataset.loaded) box.style.opacity = '.55';
   fetch('/api/platforms/summary?from=' + r[0] + '&to=' + r[1], { credentials: 'include' }).then(function(x) { return x.ok ? x.json() : null; }).then(function(o) {
@@ -91,6 +93,12 @@ function platRender() {
     + rvStat(ML.long + ' hier', rvEur(t.yesterday[M]), 'Journée entière · ' + split('yesterday'))
     + rvStat('Nouveaux abonnés · ' + rvEsc(period), rvNum(t.subs_period), subsSub || null)
     + '</div>'
+    + '<div class="panel" style="padding:18px 18px 10px;margin-top:14px">'
+    + '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">'
+    + '<div><div style="font-weight:700;font-size:15px" id="plat-cmp-title">Volume d\'affaires</div><div style="font-size:12px;color:var(--text-tertiary);margin-top:2px" id="plat-cmp-sub"></div></div>'
+    + '<div class="plat-seg soft">' + [['cumul', 'Cumulé'], ['daily', 'Par jour']].map(function(x) { return '<button data-cmp="' + x[0] + '" class="' + (plat.cmpView === x[0] ? 'on' : '') + '" onclick="platSetCmpView(\'' + x[0] + '\')">' + x[1] + '</button>'; }).join('') + '</div></div>'
+    + '<div id="plat-cmp-legend" style="display:flex;gap:18px;flex-wrap:wrap;font-size:12px;color:var(--text-secondary);margin:12px 0 2px"></div>'
+    + '<div style="position:relative;height:300px"><canvas id="plat-cmp-chart"></canvas></div></div>'
     + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px;margin-top:14px;align-items:start" class="plat-grid">'
     + '<div class="panel" style="padding:16px"><div style="font-weight:600">' + ML.long + (single ? '' : ' par ' + platStep(o).name) + '</div><div style="font-size:12px;color:var(--text-tertiary);margin:2px 0 8px">' + rvEsc(period) + ' · par plateforme</div><div style="position:relative;height:220px"><canvas id="plat-daily-chart"></canvas></div></div>'
     + '<div class="panel" style="padding:0;overflow:auto"><div style="font-weight:600;padding:16px 16px 6px">Modèles <span style="font-weight:400;font-size:12px;color:var(--text-tertiary)">' + rvEsc(period) + '</span></div><table class="table" style="width:100%"><thead><tr><th style="text-align:left">Modèle</th>'
@@ -106,6 +114,43 @@ function platRender() {
     + (keys.indexOf('mym') >= 0 && M !== 'net' ? ' ≈ ' + rvEsc(o.mym_note) : '') + '</div>'
     + '</div>';
   platChart(o, keys);
+  platCmpRender();
+}
+
+// ===== Volume d'affaires : mois en cours vs mois dernier (cumulé ou par jour) + projection fin de mois =====
+// indépendant de la période choisie : toujours du 1er du mois dernier à aujourd'hui
+function platCmpLoad() {
+  if (plat.cmp && Date.now() - plat.cmpAt < 5 * 60000) return;
+  var t = typeof parisDay === 'function' ? parisDay(0) : platYmd(new Date());
+  var pm = new Date(Date.UTC(+t.slice(0, 4), +t.slice(5, 7) - 2, 1)).toISOString().slice(0, 10);
+  fetch('/api/platforms/summary?from=' + pm + '&to=' + t, { credentials: 'include' }).then(function(x) { return x.ok ? x.json() : null; }).then(function(o) {
+    if (!o) return;
+    plat.cmp = o; plat.cmpAt = Date.now();
+    platCmpRender();
+  }).catch(function() {});
+}
+function platSetCmpView(v) {
+  plat.cmpView = v; platSave();
+  document.querySelectorAll('#dashboard-platforms [data-cmp]').forEach(function(b) { b.classList.toggle('on', b.dataset.cmp === v); });
+  platCmpRender();
+}
+function platCmpRender() {
+  var cv = document.getElementById('plat-cmp-chart'), o = plat.cmp;
+  if (!cv || !o) return;
+  var M = plat.mode, sum = {};
+  (o.daily || []).forEach(function(r) { sum[r.d] = (sum[r.d] || 0) + Number(r[M] || 0) / 100; });
+  var rows = Object.keys(sum).map(function(d) { return { d: d, v: sum[d] }; });
+  var color = '#E5484D';
+  var r = cumulCompareChart(cv, rows, o.today, { view: plat.cmpView, color: color });
+  if (!r) return;
+  var cap = function(x) { return x.charAt(0).toUpperCase() + x.slice(1); };
+  var cumul = plat.cmpView !== 'daily';
+  document.getElementById('plat-cmp-title').textContent = 'Volume d\'affaires ' + (cumul ? 'cumulé' : 'par jour');
+  var diff = r.prevSame ? (r.cur - r.prevSame) / r.prevSame * 100 : null;
+  var dTxt = diff == null ? '' : ' · <span style="color:' + (diff >= 0 ? 'var(--accent-green)' : 'var(--accent-red)') + ';font-weight:600">' + (diff >= 0 ? '+' : '') + diff.toLocaleString('fr-FR', { maximumFractionDigits: 0 }) + ' %</span> vs ' + r.prevName + ' au même jour';
+  document.getElementById('plat-cmp-sub').innerHTML = cap(r.curName) + ' vs ' + r.prevName + ' · ' + PLAT_MEAS[M].label + dTxt;
+  var item = function(style, txt) { return '<span style="display:inline-flex;align-items:center;gap:7px"><span style="width:16px;height:0;border-top:' + style + '"></span>' + txt + '</span>'; };
+  document.getElementById('plat-cmp-legend').innerHTML = item('2.5px solid ' + color, r.curName) + (cumul ? item('2px dashed ' + color, 'projection') : '') + item('2px solid #8A8A93', r.prevName);
 }
 
 // pas du graphique : jour (≤ 62 j), semaine (≤ 190 j), sinon mois

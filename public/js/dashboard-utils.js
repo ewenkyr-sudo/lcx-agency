@@ -191,8 +191,8 @@ function chartShortNumber(v) {
       sc.border = Object.assign({}, sc.border, { display: false });
       sc.grid = Object.assign({}, sc.grid, isValue ? { color: 'rgba(255,255,255,0.05)', drawTicks: false } : { display: false });
       var tk = sc.ticks = Object.assign({}, sc.ticks);
-      tk.color = CHART_MUTED;
-      tk.font = Object.assign({ size: 11 }, tk.font);
+      if (typeof tk.color !== 'function') tk.color = CHART_MUTED;
+      tk.font = typeof tk.font === 'function' ? tk.font : Object.assign({ size: 11 }, tk.font);
       tk.padding = 8;
       if (isValue) {
         if (sc.min === undefined) sc.beginAtZero = true;
@@ -211,7 +211,7 @@ function chartShortNumber(v) {
         };
       } else {
         tk.maxRotation = 0;
-        tk.autoSkip = true;
+        if (tk.autoSkip !== false) tk.autoSkip = true;
         tk.maxTicksLimit = tk.maxTicksLimit || 8;
       }
     });
@@ -320,6 +320,139 @@ function monthCompareChart(canvas, rows, today, opts) {
     }
   });
   return { chart: chart, subtitle: monthName(prev) + ' vs ' + monthName(cur) + (opts.what ? ' · ' + opts.what : '') };
+}
+
+// ========== GRAPHIQUE « VOLUME D'AFFAIRES CUMULÉ » (mois en cours vs mois dernier + projection) ==========
+// rows : [{ d: 'YYYY-MM-DD', v: nombre }] couvrant au moins le mois dernier et le mois en cours
+// opts : { view: 'cumul' | 'daily', unit: '€', color }
+// Renvoie { chart, curName, prevName, cur, prevSame, prevTotal, projection }.
+function cumulCompareChart(canvas, rows, today, opts) {
+  opts = opts || {};
+  if (!canvas || typeof Chart === 'undefined') return null;
+  var old = Chart.getChart(canvas); if (old) old.destroy();
+  var view = opts.view === 'daily' ? 'daily' : 'cumul', unit = opts.unit || '€';
+  var COL = opts.color || CHART_ACCENT, GREY = '#8A8A93';
+  var cur = today.slice(0, 7);
+  var prev = new Date(Date.UTC(+cur.slice(0, 4), +cur.slice(5, 7) - 2, 1)).toISOString().slice(0, 7);
+  var len = function(m) { return new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 0)).getUTCDate(); };
+  var lc = len(cur), lp = len(prev), n = Math.max(lc, lp), td = +today.slice(8, 10);
+  var map = {};
+  (rows || []).forEach(function(r) { var k = String(r.d).slice(0, 10); map[k] = (map[k] || 0) + (Number(r.v) || 0); });
+  var pad = function(i) { return (i < 10 ? '0' : '') + i; };
+  var curD = [], prevD = [], curC = [], prevC = [], sc = 0, sp = 0;
+  for (var i = 1; i <= n; i++) {
+    var vc = i <= lc && i <= td ? (map[cur + '-' + pad(i)] || 0) : null;
+    var vp = i <= lp ? (map[prev + '-' + pad(i)] || 0) : null;
+    if (vc != null) sc += vc; if (vp != null) sp += vp;
+    curD.push(vc); prevD.push(vp);
+    curC.push(vc == null ? null : sc); prevC.push(vp == null ? null : sp);
+  }
+  var curTot = curC[td - 1] || 0, prevTot = sp;
+  var prevSame = prevC[Math.min(td, lp) - 1] || 0;
+  // projection fin de mois : rythme des jours terminés (aujourd'hui n'est pas fini) ; le 1er, rythme du mois dernier
+  var doneDays = td - 1, yest = doneDays ? curC[doneDays - 1] : 0;
+  var rate = doneDays ? yest / doneDays : prevTot / lp;
+  var proj = Math.max(yest + rate * (lc - doneDays), curTot + rate * (lc - td));
+  var cumul = view === 'cumul';
+  var projD = Array.from({ length: n }, function(_, k) {
+    var day = k + 1;
+    if (!cumul || day < td || day > lc || td >= lc) return null;
+    return curTot + (proj - curTot) * (day - td) / (lc - td);
+  });
+  var monthName = function(m) { return new Date(m + '-15T12:00:00Z').toLocaleDateString('fr-FR', { month: 'long' }); };
+  var fmt = function(v) { return Math.round(Number(v) || 0).toLocaleString('fr-FR') + ' ' + unit; };
+  var round = function(v) { var s = v >= 10000 ? 500 : v >= 1000 ? 100 : 10; return Math.round(v / s) * s; };
+  var ti = td - 1;
+  var pointR = function(k) { return function(ctx) { return ctx.dataIndex === ti ? k : 0; }; };
+  var fillGrad = function(ctx) {
+    var a = ctx.chart.chartArea; if (!a) return chartHexA(COL, 0.15);
+    var g = ctx.chart.ctx.createLinearGradient(0, a.top, 0, a.bottom);
+    g.addColorStop(0, chartHexA(COL, 0.42)); g.addColorStop(1, chartHexA(COL, 0.03)); return g;
+  };
+  var sets = [
+    { label: monthName(prev), data: cumul ? prevC : prevD, keepColor: true, borderColor: GREY, backgroundColor: GREY, borderWidth: 1.6, tension: 0.25, cubicInterpolationMode: 'monotone', pointRadius: 0, pointHoverRadius: 4, pointHoverBackgroundColor: GREY, pointHoverBorderColor: CHART_SURFACE, fill: false, order: 3 },
+    { label: 'projection', data: projD, keepColor: true, borderColor: COL, backgroundColor: COL, borderWidth: 1.6, borderDash: [4, 4], tension: 0, pointRadius: 0, pointHoverRadius: 0, fill: false, order: 2, _proj: true },
+    { label: monthName(cur), data: cumul ? curC : curD, keepColor: true, borderColor: COL, backgroundColor: fillGrad, borderWidth: 2.6, tension: 0.25, cubicInterpolationMode: 'monotone', fill: 'origin',
+      pointRadius: pointR(5), pointHoverRadius: 6, pointBackgroundColor: '#FFFFFF', pointBorderColor: COL, pointBorderWidth: pointR(3), pointHoverBackgroundColor: '#FFFFFF', pointHoverBorderColor: COL, pointHoverBorderWidth: 3, order: 1 }
+  ];
+  // étiquettes : valeur du jour, projection, total du mois dernier ; ligne verticale au survol
+  var labels = {
+    id: 'cumulLabels',
+    afterDatasetsDraw: function(ch) {
+      var c = ch.ctx, a = ch.chartArea, f = Chart.defaults.font.family;
+      var pt = function(di, i) { var m = ch.getDatasetMeta(di); return ch.isDatasetVisible(di) && m.data[i] ? m.data[i] : null; };
+      c.save(); c.textBaseline = 'bottom';
+      var p = pt(2, ti), v = (cumul ? curC : curD)[ti];
+      if (p && v != null) {
+        c.font = '700 12px ' + f; c.fillStyle = '#FAFAFA'; c.textAlign = 'center';
+        c.fillText(fmt(v), Math.min(Math.max(p.x, a.left + 30), a.right - 30), Math.max(p.y - 12, a.top + 12));
+      }
+      if (cumul) {
+        var pe = pt(1, lc - 1);
+        if (pe && td < lc) {
+          var pg = pt(0, lp - 1), ly = Math.max(Math.min(pe.y, pg ? pg.y : pe.y) - 14, a.top + 12);
+          var t1 = '≈ ' + fmt(round(proj)), t2 = ' projection';
+          c.textAlign = 'right'; c.font = '400 12px ' + f;
+          var w2 = c.measureText(t2).width;
+          c.fillStyle = CHART_MUTED; c.fillText(t2, a.right, ly);
+          c.font = '700 12px ' + f; c.fillStyle = '#FAFAFA'; c.fillText(t1, a.right - w2, ly);
+        }
+        var pp = pt(0, lp - 1);
+        if (pp) {
+          c.font = '400 11px ' + f; c.fillStyle = CHART_MUTED; c.textAlign = 'right'; c.textBaseline = 'top';
+          c.fillText(fmt(prevTot), Math.min(pp.x, a.right), pp.y + 12);
+          c.beginPath(); c.arc(pp.x, pp.y, 3, 0, Math.PI * 2); c.fillStyle = GREY; c.fill();
+        }
+      }
+      var act = ch.tooltip && ch.tooltip.getActiveElements && ch.tooltip.getActiveElements();
+      if (act && act.length) {
+        var x = act[0].element.x;
+        c.strokeStyle = 'rgba(255,255,255,0.12)'; c.lineWidth = 1; c.setLineDash([]);
+        c.beginPath(); c.moveTo(x, a.top); c.lineTo(x, a.bottom); c.stroke();
+      }
+      c.restore();
+    }
+  };
+  var tickLbl = function(k) {
+    var day = k + 1;
+    if (day === td) return 'auj.';
+    if (Math.abs(day - td) <= 2 || (day !== n && n - day <= 2)) return null;
+    return day === 1 || day === n || day % 5 === 0 ? pad(day) : null;
+  };
+  var chart = new Chart(canvas, {
+    type: 'line',
+    data: { labels: Array.from({ length: n }, function(_, k) { return pad(k + 1); }), datasets: sets },
+    plugins: [labels],
+    options: {
+      noPeak: true, responsive: true, maintainAspectRatio: false,
+      layout: { padding: { top: 28, right: 12, bottom: 0, left: 0 } },
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          filter: function(it) { return it.raw != null && !it.dataset._proj; },
+          itemSort: function(a, b) { return b.datasetIndex - a.datasetIndex; },
+          callbacks: {
+            title: function(items) { return items.length ? (items[0].dataIndex + 1) + (cumul ? ' · cumul depuis le 1er' : '') : ''; },
+            label: function(c) { return ' ' + c.dataset.label.charAt(0).toUpperCase() + c.dataset.label.slice(1) + ' : ' + fmt(c.parsed.y); },
+            footer: function(items) {
+              var a = items.find(function(x) { return x.datasetIndex === 2; }), b = items.find(function(x) { return x.datasetIndex === 0; });
+              if (!a || !b || !b.parsed.y) return '';
+              var d = (a.parsed.y - b.parsed.y) / b.parsed.y * 100;
+              return (d >= 0 ? '+' : '') + d.toLocaleString('fr-FR', { maximumFractionDigits: 0 }) + ' % vs ' + monthName(prev);
+            }
+          }
+        }
+      },
+      scales: {
+        x: { ticks: { autoSkip: false, maxTicksLimit: 40, callback: function(v, k) { return tickLbl(k); },
+          color: function(ctx) { return ctx.index === ti ? '#FAFAFA' : CHART_MUTED; },
+          font: function(ctx) { return { size: 11, weight: ctx.index === ti ? '700' : '400' }; } } },
+        y: { ticks: { callback: function(v) { return chartShortNumber(v) + ' ' + unit; } } }
+      }
+    }
+  });
+  return { chart: chart, curName: monthName(cur), prevName: monthName(prev), cur: curTot, prevSame: prevSame, prevTotal: prevTot, projection: proj };
 }
 
 // ========== SÉLECTEUR DE PÉRIODE COMMUN ==========
