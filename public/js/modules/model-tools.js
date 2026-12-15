@@ -160,10 +160,10 @@ async function renderModelSchedule(modelId) {
   var dayNames = getMSDayNames();
   // heures de base + toutes les heures utilisées par les événements de la semaine (ex. 20:30)
   var slot5 = function(x) { return x ? String(x).slice(0, 5) : ''; };
-  var hours = ['10:00','12:00','14:00','17:00','18:00','18:30','19:00','20:00','21:30','22:00','23:00','23:30','00:00'];
+  var hours = ['10:00','12:00','14:00','17:00','18:00','18:30','19:00','20:00','21:30','22:00','23:00','23:30'];
   msItems.forEach(function(it) { var h = slot5(it.time_slot); if (/^\d{2}:\d{2}$/.test(h) && hours.indexOf(h) < 0) hours.push(h); });
-  // la nuit (avant 6h) passe à la fin de la journée
-  var hKey = function(h) { var m = +h.slice(0, 2) * 60 + +h.slice(3, 5); return m < 360 ? m + 1440 : m; };
+  // ordre normal de la journée : 00:00 en haut (un live à 2h du matin est bien le matin de ce jour-là)
+  var hKey = function(h) { return +h.slice(0, 2) * 60 + +h.slice(3, 5); };
   hours.sort(function(a, b) { return hKey(a) - hKey(b); });
   var today = new Date(); today.setHours(0,0,0,0);
   var catColors = { content: '#22D3EE', live: '#dc2626', call: '#FBBF24', deadline: '#8B5CF6', task: '#3B82F6' };
