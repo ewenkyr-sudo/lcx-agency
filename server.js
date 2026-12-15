@@ -4227,7 +4227,7 @@ app.get('/api/model-schedule-all', authMiddleware, adminOnly, async (req, res) =
   const { start, end } = req.query;
   if (!start || !end) return res.status(400).json({ error: 'start et end requis' });
   const { rows } = await pool.query(
-    `SELECT ms.id, ms.model_id, to_char(ms.day_date, 'YYYY-MM-DD') AS day_date, ms.time_slot, ms.title, ms.category, ms.color, ms.notes, m.name AS model_name
+    `SELECT ms.id, ms.model_id, to_char(ms.day_date, 'YYYY-MM-DD') AS day_date, ms.time_slot, ms.end_time, ms.title, ms.category, ms.color, ms.notes, m.name AS model_name
      FROM model_schedule ms JOIN models m ON m.id = ms.model_id
      WHERE (m.agency_id = $1 OR m.agency_id IS NULL) AND ($4::int[] IS NULL OR m.id = ANY($4::int[]))
        AND COALESCE(m.status, 'active') <> 'archived'
@@ -4248,11 +4248,11 @@ app.get('/api/model-schedule/:modelId', authMiddleware, async (req, res) => {
 });
 
 app.post('/api/model-schedule', authMiddleware, adminOnly, async (req, res) => {
-  const { model_id, day_date, time_slot, title, category, color, notes } = req.body;
+  const { model_id, day_date, time_slot, end_time, title, category, color, notes } = req.body;
   if (!model_id || !day_date || !title) return res.status(400).json({ error: 'Champs requis manquants' });
   const { rows } = await pool.query(
-    'INSERT INTO model_schedule (agency_id, model_id, day_date, time_slot, title, category, color, notes, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *',
-    [req.agencyId, model_id, day_date, time_slot||null, title, category||'task', color||'#22D3EE', notes, req.user.id]);
+    'INSERT INTO model_schedule (agency_id, model_id, day_date, time_slot, end_time, title, category, color, notes, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *',
+    [req.agencyId, model_id, day_date, time_slot||null, end_time||null, title, category||'task', color||'#22D3EE', notes, req.user.id]);
   res.json(rows[0]);
 });
 
@@ -4260,6 +4260,8 @@ app.put('/api/model-schedule/:id', authMiddleware, adminOnly, async (req, res) =
   const { day_date, time_slot, title, category, color, notes } = req.body;
   await pool.query('UPDATE model_schedule SET day_date=COALESCE($1,day_date), time_slot=COALESCE($2,time_slot), title=COALESCE($3,title), category=COALESCE($4,category), color=COALESCE($5,color), notes=COALESCE($6,notes) WHERE id=$7',
     [day_date, time_slot, title, category, color, notes, req.params.id]);
+  // heure de fin : peut aussi être effacée
+  if (req.body && 'end_time' in req.body) await pool.query('UPDATE model_schedule SET end_time = $1 WHERE id = $2', [req.body.end_time || null, req.params.id]);
   res.json({ ok: true });
 });
 

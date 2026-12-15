@@ -514,7 +514,7 @@ async function renderPlanAll(container) {
     var m = allModels.find(function(x) { return x.id === e.model_id; }) || { name: e.model_name };
     items.push({
       key: 'm' + e.model_id, kind: 'models', day: e.day_date, time: e.time_slot || '',
-      timeLabel: e.time_slot || '', who: m.name || e.model_name, photo: typeof modelPhoto === 'function' ? modelPhoto(m) : '',
+      timeLabel: e.time_slot ? String(e.time_slot).slice(0, 5) + (e.end_time ? '–' + String(e.end_time).slice(0, 5) : '') : '', who: m.name || e.model_name, photo: typeof modelPhoto === 'function' ? modelPhoto(m) : '',
       color: typeof modelColor === 'function' ? modelColor(e.model_id, m.name) : (e.color || '#22D3EE'),
       label: e.title, tag: 'Modèle', tagColor: e.color || '#22D3EE',
       onclick: 'planOpenModel(' + e.model_id + ')'
