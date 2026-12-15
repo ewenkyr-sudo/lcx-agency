@@ -192,7 +192,8 @@ async function renderModelSchedule(modelId) {
       html += '<div style="border-left:1px solid var(--border);border-bottom:1px solid var(--border);padding:2px;min-height:40px;cursor:pointer" onclick="' + (isAdmin()?'openMSModal('+modelId+',\''+dayStr+'\',\''+hours[hi]+'\')':'') + '">';
       cellItems.forEach(function(it) {
         var col = catColors[it.category] || it.color || '#3B82F6';
-        html += '<div onclick="event.stopPropagation();openMSModal(' + modelId + ',null,null,' + it.id + ')" style="background:' + col + ';color:white;padding:3px 6px;border-radius:4px;font-size:9px;font-weight:600;margin:1px 0;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + it.title + '</div>';
+        var rg = it.end_time ? msRange(it) : '';
+        html += '<div onclick="event.stopPropagation();openMSModal(' + modelId + ',null,null,' + it.id + ')" title="' + (msRange(it) ? msRange(it) + ' · ' : '') + String(it.title).replace(/"/g, '&quot;') + '" style="background:' + col + ';color:white;padding:3px 6px;border-radius:4px;font-size:9px;font-weight:600;margin:1px 0;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + (rg ? '<span style="opacity:.85;font-weight:500">' + rg + '</span> ' : '') + it.title + '</div>';
       });
       html += '</div>';
     }
@@ -215,6 +216,15 @@ async function renderModelSchedule(modelId) {
   container.innerHTML = html;
 }
 
+// fin proposée 1 h après le début (modifiable)
+function msAutoEnd() {
+  var s = document.getElementById('ms-time'), e = document.getElementById('ms-end');
+  if (!s || !e || e.value || !/^\d{2}:\d{2}$/.test(s.value)) return;
+  var m = (+s.value.slice(0, 2) * 60 + +s.value.slice(3, 5) + 60) % 1440;
+  e.value = String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+}
+function msRange(it) { var s = String(it.time_slot || '').slice(0, 5), e = String(it.end_time || '').slice(0, 5); return s ? s + (e ? '–' + e : '') : ''; }
+
 function msNavigate(dir, modelId) { msDate.setDate(msDate.getDate() + 7*dir); renderModelSchedule(modelId); }
 function msToday(modelId) { msDate = new Date(); renderModelSchedule(modelId); }
 
@@ -234,12 +244,13 @@ function openMSModal(modelId, dayDate, timeSlot, editId) {
   var item = editId ? msItems.find(function(it) { return it.id === editId; }) : null;
   var cats = getMSCategories();
   var html = '<div class="modal-overlay show" id="ms-modal" onclick="if(event.target===this)document.getElementById(\'ms-modal\').remove()">'
-    + '<div class="modal" style="width:420px"><div class="modal-header"><div class="modal-title">' + (item ? t('ms.edit_title') : t('ms.add_title')) + '</div><button class="modal-close" onclick="document.getElementById(\'ms-modal\').remove()">✕</button></div>'
+    + '<div class="modal" style="width:480px;max-width:calc(100vw - 24px)"><div class="modal-header"><div class="modal-title">' + (item ? t('ms.edit_title') : t('ms.add_title')) + '</div><button class="modal-close" onclick="document.getElementById(\'ms-modal\').remove()">✕</button></div>'
     + '<div class="modal-body">'
     + '<div class="form-group"><label class="form-label">' + t('ms.form_title') + '</label><input class="form-input" id="ms-title" value="' + (item ? item.title : '') + '"></div>'
-    + '<div class="grid-2col" style="gap:10px">'
+    + '<div style="display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:10px">'
     + '<div class="form-group"><label class="form-label">' + t('common.date') + '</label><input type="date" class="form-input" id="ms-date" value="' + (item ? item.day_date.substring(0,10) : dayDate || fmtDateISO(new Date())) + '"></div>'
-    + '<div class="form-group"><label class="form-label">' + t('cp.form_time') + '</label><input type="time" class="form-input" id="ms-time" value="' + (item ? (item.time_slot||'') : timeSlot || '') + '"></div>'
+    + '<div class="form-group"><label class="form-label">Début *</label><input type="time" class="form-input" id="ms-time" value="' + (item ? String(item.time_slot||'').slice(0, 5) : timeSlot || '') + '" onchange="msAutoEnd()"></div>'
+    + '<div class="form-group"><label class="form-label">Fin</label><input type="time" class="form-input" id="ms-end" value="' + (item ? String(item.end_time||'').slice(0, 5) : '') + '"></div>'
     + '</div>'
     + '<div class="form-group"><label class="form-label">' + t('student.category_label') + '</label><select class="form-input" id="ms-cat">' + cats.map(function(c) { return '<option value="' + c.val + '"' + (item && item.category === c.val ? ' selected' : '') + '>' + c.label + '</option>'; }).join('') + '</select></div>'
     + '<div class="form-group"><label class="form-label">' + t('common.notes') + '</label><textarea class="form-input" id="ms-notes" rows="2">' + (item ? (item.notes||'') : '') + '</textarea></div>'
@@ -254,7 +265,9 @@ function openMSModal(modelId, dayDate, timeSlot, editId) {
 async function saveMSItem(modelId, editId) {
   var title = document.getElementById('ms-title').value.trim();
   if (!title) return showToast(t('ms.title_required'), 'error');
-  var data = { model_id: modelId, day_date: document.getElementById('ms-date').value, time_slot: document.getElementById('ms-time').value || null, title: title, category: document.getElementById('ms-cat').value, notes: document.getElementById('ms-notes').value };
+  var st = document.getElementById('ms-time').value, en = document.getElementById('ms-end').value;
+  if (en && st && en === st) return showToast('L\'heure de fin doit être différente du début', 'error');
+  var data = { model_id: modelId, day_date: document.getElementById('ms-date').value, time_slot: st || null, end_time: en || null, title: title, category: document.getElementById('ms-cat').value, notes: document.getElementById('ms-notes').value };
   var url = editId ? '/api/model-schedule/' + editId : '/api/model-schedule';
   var method = editId ? 'PUT' : 'POST';
   await fetch(url, { method: method, headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify(data) });

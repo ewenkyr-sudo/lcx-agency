@@ -613,6 +613,7 @@ async function initDB() {
       );
     `).catch(function() {});
     await pool.query('CREATE INDEX IF NOT EXISTS idx_model_schedule ON model_schedule(model_id, day_date)').catch(function() {});
+    await pool.query('ALTER TABLE model_schedule ADD COLUMN IF NOT EXISTS end_time TEXT').catch(function() {});
 
     // Tracklinks
     await pool.query(`
