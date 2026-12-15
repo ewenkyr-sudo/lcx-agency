@@ -516,7 +516,7 @@ async function renderPlanAll(container) {
       key: 'm' + e.model_id, kind: 'models', day: e.day_date, time: e.time_slot || '',
       timeLabel: e.time_slot ? String(e.time_slot).slice(0, 5) + (e.end_time ? '–' + String(e.end_time).slice(0, 5) : '') : '', who: m.name || e.model_name, photo: typeof modelPhoto === 'function' ? modelPhoto(m) : '',
       color: typeof modelColor === 'function' ? modelColor(e.model_id, m.name) : (e.color || '#22D3EE'),
-      label: e.title, tag: 'Modèle', tagColor: e.color || '#22D3EE',
+      label: typeof msTitle === 'function' ? msTitle(e) : e.title, tag: 'Modèle', tagColor: typeof msColor === 'function' ? msColor(e) : (e.color || '#22D3EE'),
       onclick: 'planOpenModel(' + e.model_id + ')'
     });
   });

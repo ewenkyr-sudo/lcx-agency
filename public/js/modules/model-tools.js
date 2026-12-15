@@ -166,7 +166,7 @@ async function renderModelSchedule(modelId) {
   var hKey = function(h) { return +h.slice(0, 2) * 60 + +h.slice(3, 5); };
   hours.sort(function(a, b) { return hKey(a) - hKey(b); });
   var today = new Date(); today.setHours(0,0,0,0);
-  var catColors = { content: '#22D3EE', live: '#dc2626', call: '#FBBF24', deadline: '#8B5CF6', task: '#3B82F6' };
+
 
   var html = '<div class="cp-toolbar">'
     + '<button class="cp-nav-btn" onclick="msNavigate(-1,' + modelId + ')">←</button>'
@@ -191,9 +191,9 @@ async function renderModelSchedule(modelId) {
       var cellItems = msItems.filter(function(it) { return it.day_date && it.day_date.substring(0,10) === dayStr && (slot5(it.time_slot) === hours[hi] || (!it.time_slot && hi === 0)); });
       html += '<div style="border-left:1px solid var(--border);border-bottom:1px solid var(--border);padding:2px;min-height:40px;cursor:pointer" onclick="' + (isAdmin()?'openMSModal('+modelId+',\''+dayStr+'\',\''+hours[hi]+'\')':'') + '">';
       cellItems.forEach(function(it) {
-        var col = catColors[it.category] || it.color || '#3B82F6';
+        var col = msColor(it);
         var rg = it.end_time ? msRange(it) : '';
-        html += '<div onclick="event.stopPropagation();openMSModal(' + modelId + ',null,null,' + it.id + ')" title="' + (msRange(it) ? msRange(it) + ' · ' : '') + String(it.title).replace(/"/g, '&quot;') + '" style="background:' + col + ';color:white;padding:3px 6px;border-radius:4px;font-size:9px;font-weight:600;margin:1px 0;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + (rg ? '<span style="opacity:.85;font-weight:500">' + rg + '</span> ' : '') + it.title + '</div>';
+        html += '<div onclick="event.stopPropagation();openMSModal(' + modelId + ',null,null,' + it.id + ')" title="' + (msRange(it) ? msRange(it) + ' · ' : '') + String(it.title).replace(/"/g, '&quot;') + '" style="background:' + col + ';color:white;padding:3px 6px;border-radius:4px;font-size:9px;font-weight:600;margin:1px 0;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + (rg ? '<span style="opacity:.85;font-weight:500">' + rg + '</span> ' : '') + msTitle(it) + '</div>';
       });
       html += '</div>';
     }
@@ -216,6 +216,35 @@ async function renderModelSchedule(modelId) {
   container.innerHTML = html;
 }
 
+// couleurs des lives par plateforme
+var MS_LIVE = {
+  reveal: { col: '#dc2626', re: /reveal/i },
+  telegram: { col: '#1e3a8a', re: /telegram|t[ée]l[ée]/i },
+  of: { col: '#0ea5e9', re: /onlyfans|\bof\b/i },
+  mym: { col: '#6b7280', re: /\bmym\b/i }
+};
+var MS_CAT_COLORS = { content: '#22D3EE', live: '#dc2626', call: '#FBBF24', deadline: '#8B5CF6', task: '#3B82F6', model_task: '#10B981', agency_task: '#3B82F6' };
+function msLivePlatform(it) {
+  var c = String(it.category || '');
+  if (c.indexOf('live_') === 0) return c.slice(5);
+  if (c !== 'live') return null;
+  // anciens lives « Live » : plateforme devinée d'après le titre (ex. « Live TELEGRAM »)
+  var txt = (it.title || '') + ' ' + (it.notes || '');
+  for (var k in MS_LIVE) if (MS_LIVE[k].re.test(txt)) return k;
+  return null;
+}
+var MS_LIVE_NAME = { reveal: 'Reveal', telegram: 'Telegram', of: 'OnlyFans', mym: 'MyM' };
+// titre affiché : on ajoute la plateforme si le titre ne la dit pas (« Live » → « Live · OnlyFans »)
+function msTitle(it) {
+  var p = msLivePlatform(it), t = String(it.title || '');
+  return p && MS_LIVE[p] && !MS_LIVE[p].re.test(t) ? t + ' · ' + MS_LIVE_NAME[p] : t;
+}
+function msColor(it) {
+  var p = msLivePlatform(it);
+  if (p && MS_LIVE[p]) return MS_LIVE[p].col;
+  return MS_CAT_COLORS[it.category] || it.color || '#3B82F6';
+}
+
 // fin proposée 1 h après le début (modifiable)
 function msAutoEnd() {
   var s = document.getElementById('ms-time'), e = document.getElementById('ms-end');
@@ -231,7 +260,11 @@ function msToday(modelId) { msDate = new Date(); renderModelSchedule(modelId); }
 function getMSCategories() {
   return [
     { val: 'content', label: t('ms.cat_content'), col: '#22D3EE' },
-    { val: 'live', label: t('ms.cat_live'), col: '#dc2626' },
+    { val: 'live_reveal', label: '🔴 Live Reveal', col: MS_LIVE.reveal.col },
+    { val: 'live_telegram', label: '🔵 Live Telegram', col: MS_LIVE.telegram.col },
+    { val: 'live_of', label: '🩵 Live OnlyFans', col: MS_LIVE.of.col },
+    { val: 'live_mym', label: '⚪ Live MyM', col: MS_LIVE.mym.col },
+    { val: 'live', label: t('ms.cat_live') + ' (autre)', col: '#dc2626' },
     { val: 'call', label: t('ms.cat_call'), col: '#FBBF24' },
     { val: 'deadline', label: t('ms.cat_deadline'), col: '#8B5CF6' },
     { val: 'task', label: t('ms.cat_task'), col: '#3B82F6' },
@@ -252,7 +285,7 @@ function openMSModal(modelId, dayDate, timeSlot, editId) {
     + '<div class="form-group"><label class="form-label">Début *</label><input type="time" class="form-input" id="ms-time" value="' + (item ? String(item.time_slot||'').slice(0, 5) : timeSlot || '') + '" onchange="msAutoEnd()"></div>'
     + '<div class="form-group"><label class="form-label">Fin</label><input type="time" class="form-input" id="ms-end" value="' + (item ? String(item.end_time||'').slice(0, 5) : '') + '"></div>'
     + '</div>'
-    + '<div class="form-group"><label class="form-label">' + t('student.category_label') + '</label><select class="form-input" id="ms-cat">' + cats.map(function(c) { return '<option value="' + c.val + '"' + (item && item.category === c.val ? ' selected' : '') + '>' + c.label + '</option>'; }).join('') + '</select></div>'
+    + '<div class="form-group"><label class="form-label">' + t('student.category_label') + '</label><select class="form-input" id="ms-cat">' + cats.map(function(c) { return '<option value="' + c.val + '"' + (item && (item.category === 'live' && msLivePlatform(item) ? 'live_' + msLivePlatform(item) : item.category) === c.val ? ' selected' : '') + '>' + c.label + '</option>'; }).join('') + '</select></div>'
     + '<div class="form-group"><label class="form-label">' + t('common.notes') + '</label><textarea class="form-input" id="ms-notes" rows="2">' + (item ? (item.notes||'') : '') + '</textarea></div>'
     + '</div><div class="modal-footer">'
     + (item ? '<button class="btn" style="background:var(--red-bg);color:var(--red);border:none;cursor:pointer" onclick="deleteMSItem(' + item.id + ',' + modelId + ')">' + t('common.delete') + '</button>' : '')
