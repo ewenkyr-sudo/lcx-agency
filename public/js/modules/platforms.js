@@ -8,7 +8,7 @@ var PLAT = {
   mym: { label: 'MyM', color: '#EA580C', section: 'mym' },
 };
 var PLAT_MEAS = {
-  ttc: { label: 'TTC', long: 'CA TTC', help: 'Ce que les fans ont payé, TVA comprise' },
+  ttc: { label: 'TTC', long: 'CA TTC', help: 'Ce que les fans ont payé (la TVA n\'existe que sur Reveal)' },
   ht: { label: 'Brut', long: 'CA brut', help: 'Hors TVA, avant la commission des plateformes' },
   net: { label: 'Net', long: 'CA net', help: 'Ce qui revient à l\'agence et aux modèles, après la commission des plateformes' },
 };
@@ -71,13 +71,12 @@ function platRender() {
   var keys = Object.keys(PLAT).filter(function(k) { return o.platforms[k] && (o.platforms[k].connected || o.platforms[k].period.ttc > 0); });
   if (!keys.length) { box.innerHTML = ''; return; }
   var M = plat.mode, ML = PLAT_MEAS[M], p = o.platforms, t = o.total;
-  var est = function(k) { return k === 'mym' && M !== 'net' ? '≈ ' : ''; };
   var split = function(field) {
-    return keys.map(function(k) { return '<span style="white-space:nowrap"><span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:' + PLAT[k].color + ';margin-right:4px"></span>' + PLAT[k].label + ' ' + est(k) + rvEur(p[k][field][M]) + '</span>'; }).join(' · ');
+    return keys.map(function(k) { return '<span style="white-space:nowrap"><span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:' + PLAT[k].color + ';margin-right:4px"></span>' + PLAT[k].label + ' ' + rvEur(p[k][field][M]) + '</span>'; }).join(' · ');
   };
   var subsSub = ['reveal', 'onlyfans', 'mym'].filter(function(k) { return p[k] && p[k].connected; }).map(function(k) { return PLAT[k].label + ' ' + rvNum(p[k].subs_period); }).join(' · ')
     + (p.telegram && p.telegram.connected ? ' · ' + rvNum(p.telegram.contacts_period) + ' nouveaux contacts Telegram' : '');
-  var cell = function(v, k) { return '<td style="white-space:nowrap">' + (v ? est(k) + rvEur(v) : '<span style="color:var(--text-tertiary)">–</span>') + '</td>'; };
+  var cell = function(v, k) { return '<td style="white-space:nowrap">' + (v ? rvEur(v) : '<span style="color:var(--text-tertiary)">–</span>') + '</td>'; };
   var period = platPeriodLabel(o), single = o.from === o.to;
   var others = ['ttc', 'ht', 'net'].filter(function(x) { return x !== M; }).map(function(x) { return PLAT_MEAS[x].label + ' ' + rvEur(t.period[x]); }).join(' · ');
 
@@ -110,8 +109,7 @@ function platRender() {
     + '</tbody></table></div></div>'
     + '<div style="font-size:11px;color:var(--text-tertiary);margin-top:8px">' + rvEsc(ML.help) + '.'
     + (keys.indexOf('onlyfans') >= 0 ? ' OnlyFans converti du dollar au taux du jour (1 $ = ' + String(o.usd_eur).replace('.', ',') + ' €).' : '')
-    + (keys.indexOf('telegram') >= 0 && M !== 'net' ? ' Telegram : pas de TVA dans les données, TTC = brut.' : '')
-    + (keys.indexOf('mym') >= 0 && M !== 'net' ? ' ≈ ' + rvEsc(o.mym_note) : '') + '</div>'
+    + (M !== 'net' ? ' Telegram, OnlyFans et MyM : pas de TVA, TTC = brut.' : '') + '</div>'
     + '</div>';
   platChart(o, keys);
   platCmpRender();

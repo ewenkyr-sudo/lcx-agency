@@ -96,11 +96,6 @@ router.get('/overview', wrap(async (req, res) => {
        (SELECT to_char(MIN(date),'YYYY-MM-DD') FROM of_daily d WHERE d.model_id = a.model_id) since
      FROM of_accounts a JOIN models m ON m.id = a.model_id WHERE a.model_id = ANY($1::int[]) ORDER BY gross DESC, m.name`, [ids, from, to])).rows;
   const t = daily.reduce((o, r) => { o.net += Number(r.net); o.gross += Number(r.gross); o.sales += r.sales; return o; }, { net: 0, gross: 0, sales: 0 });
-  // TVA payée en plus par les fans (relevée vente par vente) -> TTC = brut + TVA
-  const vat = (await pool.query(
-    `SELECT COALESCE(SUM(vat_cents),0)::bigint vat, COALESCE(SUM(amount_cents),0)::bigint amount FROM of_transactions
-     WHERE model_id = ANY($1::int[]) AND (created_at AT TIME ZONE 'UTC')::date BETWEEN $2::date - 30 AND $3::date`, [ids, from, to])).rows[0];
-  const vatRatio = Number(vat.amount) > 0 ? Number(vat.vat) / Number(vat.amount) : null;
   const currency = accounts.find(a => a.currency)?.currency || 'USD';
   const eurRate = await toEurRate(currency);
   const topFans = (await pool.query(
@@ -111,8 +106,8 @@ router.get('/overview', wrap(async (req, res) => {
     `SELECT t.created_at, m.name model_name, t.type, t.amount_cents, t.vat_cents, t.net_cents, COALESCE(NULLIF(t.fan_name,''), t.fan_username) fan
      FROM of_transactions t JOIN models m ON m.id = t.model_id WHERE t.model_id = ANY($1::int[]) ORDER BY t.created_at DESC LIMIT 50`, [ids])).rows;
   res.json({
-    from, to, currency, eur_rate: eurRate, vat_ratio: vatRatio,
-    totals: { ...t, ttc: Math.round(t.gross * (1 + (vatRatio || 0))), new_paid_subs: subsNew, subscribers: accounts.reduce((s, a) => s + (a.subscribers || 0), 0) },
+    from, to, currency, eur_rate: eurRate,
+    totals: { ...t, new_paid_subs: subsNew, subscribers: accounts.reduce((s, a) => s + (a.subscribers || 0), 0) },
     byType, daily, accounts, topFans, recent,
   });
 }));

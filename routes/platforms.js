@@ -1,16 +1,17 @@
 // ============ TOUTES LES PLATEFORMES — CA TTC / brut / net (dashboard) ============
 // Chaque ligne a 3 montants (centimes, en €) :
-//  - ttc : ce que le fan a payé, TVA comprise
+//  - ttc : ce que le fan a payé, TVA comprise (il n'y a de TVA que sur Reveal ; ailleurs TTC = brut)
 //  - ht  : brut hors TVA (avant la commission de la plateforme)
 //  - net : ce qui revient après la commission de la plateforme (agence + modèle)
 // Monté dans server.js :  app.use('/api/platforms', require('./routes/platforms'));
 //  - Reveal   : CA TTC de l'API officielle
 //  - Telegram : montant payé par le fan (brut Wysper), remboursements déduits, litiges exclus
-//  - MyM      : MyM ne donne que la part de la modèle -> TTC estimé (voir services/mym/ttc.js)
+//  - MyM      : part de la modèle ÷ 0,8, sans TVA (voir services/mym/ca.js)
+//  - OnlyFans : net ÷ 0,8, sans TVA, converti en euros
 const express = require('express');
 const pool = require('../db/pool');
 const { authMiddleware, adminOnly } = require('../middlewares/auth');
-const { netToTtc, MYM_TTC_NOTE } = require('../services/mym/ttc');
+const { netToGross } = require('../services/mym/ca');
 const { toEurRate } = require('../services/fx');
 
 const router = express.Router();
@@ -75,14 +76,13 @@ async function buildSummary(req) {
          AND to_char(t.at AT TIME ZONE 'Europe/Paris','YYYY-MM-DD') BETWEEN $2::text AND $3::text
          AND NOT EXISTS (SELECT 1 FROM mym_daily d WHERE d.model_id = t.model_id AND d.date = (t.at AT TIME ZONE 'Europe/Paris')::date)
        GROUP BY 1,2,3`, [a, from, to, sc]);
-    const mym = mymRaw.map(r => { const v = netToTtc(r.net); return { ...r, net: Number(r.net), v, ht: Math.round(v / 1.2) }; }).concat(mymSubsOnly.map(r => ({ ...r, net: 0, v: 0, ht: 0 })));
+    const mym = mymRaw.map(r => { const v = netToGross(r.net); return { ...r, net: Number(r.net), v, ht: v }; }).concat(mymSubsOnly.map(r => ({ ...r, net: 0, v: 0, ht: 0 })));
 
-    // OnlyFans compte en dollars : brut (net ÷ 0,8) + TVA payée par les fans (taux relevé sur les ventes), converti en euros
+    // OnlyFans compte en dollars : brut = net ÷ 0,8, sans TVA (TTC = brut), converti en euros
     const usdEur = await toEurRate('USD');
     const onlyfans = await safe(
       `SELECT to_char(d.date,'YYYY-MM-DD') d, d.model_id, m.name,
-              ROUND(d.net_cents / 0.8 * (1 + COALESCE((SELECT SUM(t.vat_cents)::numeric / NULLIF(SUM(t.amount_cents), 0) FROM of_transactions t
-                 WHERE t.model_id = d.model_id AND t.created_at > NOW() - INTERVAL '60 days'), 0)) * $5)::bigint v,
+              ROUND(d.net_cents / 0.8 * $5)::bigint v,
               ROUND(d.net_cents / 0.8 * $5)::bigint ht, ROUND(d.net_cents * $5)::bigint net,
               COALESCE((SELECT s.sales FROM of_daily s WHERE s.model_id = d.model_id AND s.date = d.date AND s.type = 'subscribes'), 0)::int subs
        FROM of_daily d JOIN models m ON m.id = d.model_id
@@ -110,7 +110,6 @@ async function buildSummary(req) {
       };
     }
     platforms.telegram.contacts_period = tgContacts.filter(inP).reduce((s, r) => s + r.n, 0);
-    platforms.mym.estimated = true;
     const add3 = (x, y) => ({ ttc: x.ttc + y.ttc, ht: x.ht + y.ht, net: x.net + y.net });
     const z = { ttc: 0, ht: 0, net: 0 };
     const total = {
@@ -143,7 +142,7 @@ async function buildSummary(req) {
       today, yesterday: yest, month, from: pFrom, to: pTo, days,
       platforms, total, daily,
       models: Object.values(models).filter(m => m.total.ttc > 0 || m.total.net > 0 || m.subs > 0).sort((x, y) => y.total.ttc - x.total.ttc),
-      mym_note: MYM_TTC_NOTE, usd_eur: usdEur,
+      usd_eur: usdEur,
     };
   }
 }
