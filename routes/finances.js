@@ -5,8 +5,9 @@ const pool = require('../db/pool');
 const { authMiddleware, adminOnly } = require('../middlewares/auth');
 const { loadRows, safe } = require('../services/platform-rows');
 const { isOwner } = require('../services/finance/access');
-const { loadConfig, parisDate } = require('../services/finance/data');
+const { loadConfig, loadBilled, parisDate } = require('../services/finance/data');
 const F = require('../services/finance/compute');
+const { readInvoice, norm } = require('../services/finance/pdf');
 
 const router = express.Router();
 const wrap = fn => (req, res) => fn(req, res).catch(e => {
@@ -44,9 +45,11 @@ router.get('/', wrap(async (req, res) => {
   const mine = id => { const c = cfgs[id]; return !!c && c.manager !== 'me' && c.partner_user_id === me; };
   const scope = owner ? null : Object.keys(cfgs).map(Number).filter(mine);
 
-  const first = [F.addMonth(cur, -11) + '-01', month + '-01', R.prev.from].sort()[0];
+  const first = [F.addMonth(cur, -11) + '-01', month + '-01', R.prev.from.slice(0, 7) + '-01'].sort()[0];
   const rows = await loadRows(a, first, today, scope);
-  const all = F.lines(rows, cfgs).filter(l => l.d <= today);
+  const billed = await loadBilled(a, settings);
+  const estimated = F.lines(rows, cfgs).filter(l => l.d <= today);        // chatting aux % des réglages
+  const all = F.applyInvoices(estimated, billed, cfgs, scope);             // chatting des factures PDF quand on les a
   const inMonth = all.filter(l => l.d.slice(0, 7) === month);           // factures
   const inRange = all.filter(l => l.d >= R.from && l.d <= R.to);
   const total = sumOf(inRange);
@@ -89,11 +92,13 @@ router.get('/', wrap(async (req, res) => {
     `SELECT *, to_char(period_start,'YYYY-MM-DD') k FROM finance_invoices WHERE agency_id = $1 AND to_char(period_start,'YYYY-MM') = $2`, [a, month])).rows.map(r => [r.k, r]));
   const invoices = F.periods(month).map(p => {
     const i = F.invoice(inMonth, p, cfgs, settings.shared_payback), s = saved[p.start] || {};
+    const bill = billed.find(b => b.start === p.start), real = !!(bill && bill.complete);
+    const est = F.invoice(estimated, p, cfgs, settings.shared_payback);
     const snap = s.paid_at && s.snapshot ? s.snapshot : null;
-    const owed = snap ? snap.owed || {} : i.owed;
+    const owed = snap && !real ? snap.owed || {} : i.owed;
     const base = { start: i.start, end: i.end, due: i.due, status: s.paid_at ? 'paid' : today <= i.end ? 'open' : 'due' };
-    if (!owner) return { ...base, owed: owed[me] || 0, paid_back: !!(s.partners_paid || {})[me], models: i.models };
-    return { ...base, expected: snap ? snap.expected : i.expected, amount: s.amount_cents ?? null, paid_at: s.paid_at || null, models: i.models,
+    if (!owner) return { ...base, owed: owed[me] || 0, paid_back: !!(s.partners_paid || {})[me], real, models: i.models };
+    return { ...base, expected: snap ? snap.expected : est.expected, real, pdf: s.pdf ? pdfView(s.pdf, bill, est) : null, amount: s.amount_cents ?? null, paid_at: s.paid_at || null, models: i.models,
       owed: Object.entries(owed).map(([id, v]) => ({ user_id: +id, name: (Object.values(cfgs).find(c => c.partner_user_id === +id) || {}).partner_name || 'Associé', amount: v, paid: !!(s.partners_paid || {})[id] })) };
   });
 
@@ -106,7 +111,7 @@ router.get('/', wrap(async (req, res) => {
       .forEach(r => stale.push({ name: r.name, platform, since: r.last_sync_at }));
   }
 
-  const out = { owner, month, current: cur, first_month: F.addMonth(cur, -11), today, range: R, chatting_name: settings.chatting_name, models, evolution, invoices, stale };
+  const out = { owner, month, current: cur, first_month: F.addMonth(cur, -11), today, range: R, chatting_name: settings.chatting_name, billed: billed.filter(b => b.complete && b.start <= R.to && b.end >= R.from).map(b => ({ start: b.start, end: b.end })).sort((x, y) => (x.start < y.start ? -1 : 1)), models, evolution, invoices, stale };
   const t = r0(total), pt = r0(prevTotal);
   if (!owner) return res.json({ ...out, total: { net: t.net, ca: t.ca, model: t.model, chatting: t.chatting, partner: t.partner }, prev: { net: pt.net, partner: pt.partner } });
 
@@ -116,8 +121,9 @@ router.get('/', wrap(async (req, res) => {
   const partners = {};
   for (const l of inRange) if (l.partner) { const c = cfgs[l.model_id]; const k = c.partner_user_id || 0; (partners[k] = partners[k] || { user_id: k, name: c.partner_name || 'Associé', amount: 0 }).amount += l.partner; }
   const settled = Object.fromEntries((await pool.query('SELECT * FROM finance_settlements WHERE agency_id = $1 AND month = $2', [a, R.month || ''])).rows.map(r => [r.kind + r.ref, r]));
+  const names = invoices.some(i => i.pdf && i.pdf.unmatched.length) ? (await pool.query('SELECT id, name FROM models WHERE agency_id = $1 OR agency_id IS NULL ORDER BY name', [a])).rows : [];
   res.json({
-    ...out, total: { ...t, costs: costSum, left: t.me - costSum }, prev: { net: pt.net, left: pt.me - prevCosts }, costs: costList,
+    ...out, crm_models: names, total: { ...t, costs: costSum, left: t.me - costSum }, prev: { net: pt.net, left: pt.me - prevCosts }, costs: costList,
     partners: Object.values(partners).map(r0).map(p => ({ ...p, settled: settled['partner' + p.user_id]?.amount_cents ?? null })),
     settled_models: Object.fromEntries(Object.values(settled).filter(s => s.kind === 'model').map(s => [s.ref, s.amount_cents])),
   });
@@ -188,6 +194,40 @@ router.put('/config', ownerOnly, wrap(async (req, res) => {
 }));
 
 // ---------- factures de chatting (compte principal) ----------
+// comparaison compte par compte entre la facture et ce que le CRM attendait
+function pdfView(pdf, bill, est) {
+  const o = { number: pdf.number, total: pdf.total_cents, currency: pdf.currency, rate: pdf.rate, amount: pdf.amount_cents, unmatched: [], compare: [] };
+  if (!bill) return o;
+  o.unmatched = bill.items.filter(i => !i.model_id || !i.platform).map(i => ({ account: i.account, model_id: i.model_id, platform: i.platform, cents: Math.round(i.cents) }));
+  const c = {}, at = (id, name, p) => c[id + '|' + p] = c[id + '|' + p] || { model_id: id, name, platform: p, expected: 0, billed: 0 };
+  for (const m of est.models) for (const [p, v] of Object.entries(m.platforms)) at(m.model_id, m.name, p).expected += v;
+  for (const i of bill.items) if (i.model_id && i.platform) at(i.model_id, i.name, i.platform).billed += i.cents;
+  o.compare = Object.values(c).map(r0).sort((x, y) => Math.abs(y.billed - y.expected) - Math.abs(x.billed - x.expected));
+  return o;
+}
+
+router.post('/invoices/pdf', ownerOnly, express.raw({ type: 'application/pdf', limit: '5mb' }), wrap(async (req, res) => {
+  if (!Buffer.isBuffer(req.body) || req.body.slice(0, 1024).indexOf('%PDF-') < 0) throw fail(400, 'Choisis un fichier PDF');
+  const { start, end, ...pdf } = await readInvoice(req.body);
+  if (end >= parisDate(0)) throw fail(400, 'La période de cette facture n\'est pas terminée');
+  await pool.query(`INSERT INTO finance_invoices (agency_id, period_start, pdf, amount_cents) VALUES ($1,$2,$3,$4)
+    ON CONFLICT (agency_id, period_start) DO UPDATE SET pdf = $3, amount_cents = $4`, [req.agencyId, start, JSON.stringify(pdf), pdf.amount_cents]);
+  res.json({ ok: true, start });
+}));
+router.delete('/invoices/:start/pdf', ownerOnly, wrap(async (req, res) => {
+  if (!/^\d{4}-\d{2}-(01|15)$/.test(req.params.start)) throw fail(400, 'Période invalide');
+  await pool.query('UPDATE finance_invoices SET pdf = NULL, amount_cents = NULL WHERE agency_id = $1 AND period_start = $2', [req.agencyId, req.params.start]);
+  res.json({ ok: true });
+}));
+// compte de la facture non reconnu : à quel modèle et quelle plateforme il correspond (retenu pour les suivantes)
+router.put('/invoices/account', ownerOnly, wrap(async (req, res) => {
+  const b = req.body || {}, a = req.agencyId, key = norm(b.account), id = Number(b.model_id);
+  if (!key || key.length > 120 || !F.PLATFORMS.includes(b.platform)) throw fail(400, 'Choisis le modèle et la plateforme');
+  if (!(await pool.query('SELECT 1 FROM models WHERE id = $1 AND (agency_id = $2 OR agency_id IS NULL)', [id || 0, a])).rows[0]) throw fail(404, 'Modèle introuvable');
+  await pool.query(`INSERT INTO finance_settings (agency_id, aliases) VALUES ($1, $2) ON CONFLICT (agency_id) DO UPDATE SET aliases = finance_settings.aliases || $2`, [a, JSON.stringify({ [key]: { model_id: id, platform: b.platform } })]);
+  res.json({ ok: true });
+}));
+
 router.put('/invoices/:start', ownerOnly, wrap(async (req, res) => {
   const start = String(req.params.start), a = req.agencyId, b = req.body || {};
   const p = isMonth(start.slice(0, 7)) && F.periods(start.slice(0, 7)).find(x => x.start === start);
@@ -203,8 +243,9 @@ router.put('/invoices/:start', ownerOnly, wrap(async (req, res) => {
     if (b.paid) {
       if (parisDate(0) <= p.end) throw fail(400, 'La période n\'est pas encore terminée');
       const { cfgs, settings } = await loadConfig(a);
-      const i = F.invoice(F.lines(await loadRows(a, p.start, p.end), cfgs).filter(l => l.d >= p.start && l.d <= p.end), p, cfgs, settings.shared_payback);
-      snap = JSON.stringify({ expected: i.expected, owed: i.owed });
+      const est = F.lines(await loadRows(a, p.start, p.end), cfgs).filter(l => l.d >= p.start && l.d <= p.end);
+      const real = F.applyInvoices(est, (await loadBilled(a, settings)).filter(x => x.start === start), cfgs);
+      snap = JSON.stringify({ expected: F.invoice(est, p, cfgs, 0).expected, owed: F.invoice(real, p, cfgs, settings.shared_payback).owed });
     }
     await pool.query('UPDATE finance_invoices SET paid_at = CASE WHEN $3 THEN NOW() ELSE NULL END, snapshot = $4 WHERE agency_id = $1 AND period_start = $2', [a, start, !!b.paid, snap]);
   }

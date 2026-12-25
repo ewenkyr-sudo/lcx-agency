@@ -46,6 +46,8 @@ async function initFinanceDB() {
       settled_at TIMESTAMPTZ DEFAULT NOW(),
       PRIMARY KEY (agency_id, month, kind, ref)
     );
+    ALTER TABLE finance_invoices ADD COLUMN IF NOT EXISTS pdf JSONB;                          -- montants lus dans la facture PDF
+    ALTER TABLE finance_settings ADD COLUMN IF NOT EXISTS aliases JSONB NOT NULL DEFAULT '{}'; -- { nom du compte sur la facture: { model_id, platform } }
   `);
 }
 module.exports = { initFinanceDB };

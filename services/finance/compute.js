@@ -110,4 +110,42 @@ function invoice(list, period, cfgs, sharedPayback) {
   return { ...period, expected: Math.round(inP.reduce((s, l) => s + l.chatting, 0)), owed, models };
 }
 
-module.exports = { range, costsRange, addDays, daysBetween, PLATFORMS, KEYS, periods, addMonth, monthEnd, splitRow, lines, byModel, costsOf, invoice, zero, add };
+// facture PDF -> comptes reliés à un modèle et une plateforme, en centimes d'euro (au prorata du montant vraiment payé)
+function matchLines(start, pdf, amountCents, models, aliases) {
+  const { platformOf, modelOf, norm } = require('./pdf');
+  const paid = amountCents != null ? amountCents : pdf.amount_cents, sum = pdf.lines.reduce((s, l) => s + l.fee_cents, 0);
+  const items = pdf.lines.map(l => {
+    const al = aliases[norm(l.account)] || {}, id = al.model_id || modelOf(l.account, models), m = models.find(x => x.id === id);
+    return { account: l.account, model_id: m ? m.id : null, name: m ? m.name : null, platform: al.platform || platformOf(l.account), pct: l.pct, cents: sum ? l.fee_cents / sum * paid : 0 };
+  });
+  return { start, end: periods(start.slice(0, 7)).find(p => p.start === start).end, complete: items.every(i => i.model_id && i.platform), items };
+}
+
+// remplace le chatting estimé par celui de la facture ; la différence va à celui qui touche le reste.
+// Une facture dont un compte n'est pas encore relié n'est pas appliquée.
+function applyInvoices(list, billed, cfgs, scope) {
+  let out = list;
+  for (const b of billed) {
+    if (!b.complete) continue;
+    const real = {}, groups = {};
+    for (const i of b.items) if (!scope || scope.includes(i.model_id)) { const k = i.model_id + '|' + i.platform; (real[k] = real[k] || { ...i, cents: 0 }).cents += i.cents; }
+    const inP = l => l.d >= b.start && l.d <= b.end && l.model_id;
+    for (const l of out) if (inP(l)) { const k = l.model_id + '|' + l.platform, g = groups[k] = groups[k] || { est: 0, net: 0, n: 0 }; g.est += l.chatting; g.net += Math.max(0, l.net); g.n++; }
+    const move = (l, c) => {
+      const diff = c - l.chatting, cfg = cfgs[l.model_id], o = { ...l, chatting: c };
+      const to = l.net > 0 && (!cfg || num((cfg.model_pct || {})[l.platform]) === null) ? 'todo' : cfg && cfg.manager === 'partner' ? 'partner' : 'me';
+      o[to] -= diff;
+      return o;
+    };
+    out = out.map(l => {
+      if (!inP(l)) return l;
+      const k = l.model_id + '|' + l.platform, g = groups[k], r = real[k] ? real[k].cents : 0;
+      return move(l, r * (g.est > 0 ? l.chatting / g.est : g.net > 0 ? Math.max(0, l.net) / g.net : 1 / g.n));
+    });
+    // facturé sans aucune vente connue ici (compte déconnecté) : le coût compte quand même
+    for (const k in real) if (!groups[k] && real[k].cents) out.push(move({ d: b.end, platform: real[k].platform, model_id: real[k].model_id, name: real[k].name, ...zero() }, real[k].cents));
+  }
+  return out;
+}
+
+module.exports = { matchLines, applyInvoices, range, costsRange, addDays, daysBetween, PLATFORMS, KEYS, periods, addMonth, monthEnd, splitRow, lines, byModel, costsOf, invoice, zero, add };
