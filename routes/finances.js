@@ -16,6 +16,7 @@ const wrap = fn => (req, res) => fn(req, res).catch(e => {
 const fail = (status, msg) => Object.assign(new Error(msg), { status });
 const isMonth = m => /^\d{4}-(0[1-9]|1[0-2])$/.test(String(m || ''));
 const r0 = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'number' && k !== 'model_id' ? Math.round(v) : v]));
+const parisDay = d => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris' }).format(new Date(d));
 const sumOf = list => list.reduce((a, l) => F.add(a, l), F.zero());
 
 router.use(authMiddleware, adminOnly, (req, res, next) => isOwner(req).then(o => { req.finOwner = o; next(); }).catch(next));
@@ -24,21 +25,35 @@ const ownerOnly = (req, res, next) => (req.finOwner ? next() : res.status(403).j
 router.get('/', wrap(async (req, res) => {
   const a = req.agencyId, today = parisDate(0), cur = today.slice(0, 7);
   const month = isMonth(req.query.month) && req.query.month <= cur ? req.query.month : cur;
+  // la vue d'ensemble suit from/to, les factures suivent month
+  const isDay = d => /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) && !isNaN(Date.parse(d)) && new Date(d).toISOString().slice(0, 10) === d;
+  let from = cur + '-01', to = today;
+  if (req.query.from || req.query.to) {
+    from = req.query.from; to = req.query.to;
+    if (!isDay(from) || !isDay(to)) throw fail(400, 'Dates invalides');
+    if (from > to) [from, to] = [to, from];
+    if (to > today) to = today;
+    if (from > to) from = to;
+    if (F.daysBetween(from, to) > 800) throw fail(400, 'Choisis une période de 2 ans maximum');
+  }
+  // le 1er du mois, « ce mois » tient sur un seul jour : on garde quand même la vue du mois
+  const R = F.range(from, to, today);
+  if (from === cur + '-01' && to === today && today.slice(8) === '01' && req.query.whole === '1') Object.assign(R, { month: cur, prev: { from: F.addMonth(cur, -1) + '-01', to: F.addMonth(cur, -1) + '-01' } });
   const { cfgs, settings, costs } = await loadConfig(a);
   const owner = req.finOwner, me = req.user.id;
   const mine = id => { const c = cfgs[id]; return !!c && c.manager !== 'me' && c.partner_user_id === me; };
   const scope = owner ? null : Object.keys(cfgs).map(Number).filter(mine);
 
-  const first = [F.addMonth(cur, -11), F.addMonth(month, -1)].sort()[0];
-  const rows = await loadRows(a, first + '-01', today, scope);
+  const first = [F.addMonth(cur, -11) + '-01', month + '-01', R.prev.from].sort()[0];
+  const rows = await loadRows(a, first, today, scope);
   const all = F.lines(rows, cfgs).filter(l => l.d <= today);
-  const inMonth = all.filter(l => l.d.slice(0, 7) === month);
-  const total = sumOf(inMonth);
+  const inMonth = all.filter(l => l.d.slice(0, 7) === month);           // factures
+  const inRange = all.filter(l => l.d >= R.from && l.d <= R.to);
+  const total = sumOf(inRange);
   const myNet = list => list.reduce((s, l) => { const c = cfgs[l.model_id]; return s + (c && c.manager !== 'partner' ? l.net : 0); }, 0);
 
-  // même date le mois d'avant, pour ne pas comparer un mois entamé à un mois complet
-  const prev = F.addMonth(month, -1), day = month === cur ? today.slice(8) : '31';
-  const prevList = all.filter(l => l.d.slice(0, 7) === prev && l.d.slice(8) <= day);
+  const prevList = all.filter(l => l.d >= R.prev.from && l.d <= R.prev.to);
+  const costsFor = (list, f, t) => F.costsRange(costs, f, t, today, !!R.month, m => myNet(list.filter(l => l.d.slice(0, 7) === m)));
   const prevTotal = sumOf(prevList);
 
   // modèles : un associé ne reçoit ni la part du compte principal ni les % des autres
@@ -59,7 +74,7 @@ router.get('/', wrap(async (req, res) => {
     }
     return o;
   };
-  const models = F.byModel(inMonth).map(view);
+  const models = F.byModel(inRange).map(view);
 
   const evolution = [];
   for (let m = F.addMonth(cur, -11); m <= cur; m = F.addMonth(m, 1)) {
@@ -87,18 +102,20 @@ router.get('/', wrap(async (req, res) => {
   for (const [table, platform] of [['mym_accounts', 'MyM'], ['of_accounts', 'OnlyFans']]) {
     (await safe(`SELECT m.name, a.last_sync_at FROM ${table} a JOIN models m ON m.id = a.model_id
       WHERE a.status = 'expired' AND (m.agency_id = $1 OR m.agency_id IS NULL) AND ($2::int[] IS NULL OR m.id = ANY($2::int[]))`, [a, scope]))
+      .filter(r => !r.last_sync_at || parisDay(r.last_sync_at) <= R.to)
       .forEach(r => stale.push({ name: r.name, platform, since: r.last_sync_at }));
   }
 
-  const out = { owner, month, current: cur, first_month: F.addMonth(cur, -11), today, prev_month: prev, chatting_name: settings.chatting_name, models, evolution, invoices, stale };
+  const out = { owner, month, current: cur, first_month: F.addMonth(cur, -11), today, range: R, chatting_name: settings.chatting_name, models, evolution, invoices, stale };
   const t = r0(total), pt = r0(prevTotal);
   if (!owner) return res.json({ ...out, total: { net: t.net, ca: t.ca, model: t.model, chatting: t.chatting, partner: t.partner }, prev: { net: pt.net, partner: pt.partner } });
 
-  const costList = F.costsOf(costs, month, myNet(inMonth)).map(r0), costSum = costList.reduce((s, c) => s + c.amount, 0);
-  const prevCosts = Math.round(F.costsOf(costs, prev, myNet(prevList)).reduce((s, c) => s + c.amount, 0));
+  const costList = costsFor(inRange, R.from, R.to).map(r0), costSum = costList.reduce((s, c) => s + c.amount, 0);
+  // mois entamé : frais complets des deux côtés
+  const prevCosts = Math.round((R.month ? F.costsOf(costs, R.prev.from.slice(0, 7), myNet(prevList)) : costsFor(prevList, R.prev.from, R.prev.to)).reduce((s, c) => s + c.amount, 0));
   const partners = {};
-  for (const l of inMonth) if (l.partner) { const c = cfgs[l.model_id]; const k = c.partner_user_id || 0; (partners[k] = partners[k] || { user_id: k, name: c.partner_name || 'Associé', amount: 0 }).amount += l.partner; }
-  const settled = Object.fromEntries((await pool.query('SELECT * FROM finance_settlements WHERE agency_id = $1 AND month = $2', [a, month])).rows.map(r => [r.kind + r.ref, r]));
+  for (const l of inRange) if (l.partner) { const c = cfgs[l.model_id]; const k = c.partner_user_id || 0; (partners[k] = partners[k] || { user_id: k, name: c.partner_name || 'Associé', amount: 0 }).amount += l.partner; }
+  const settled = Object.fromEntries((await pool.query('SELECT * FROM finance_settlements WHERE agency_id = $1 AND month = $2', [a, R.month || ''])).rows.map(r => [r.kind + r.ref, r]));
   res.json({
     ...out, total: { ...t, costs: costSum, left: t.me - costSum }, prev: { net: pt.net, left: pt.me - prevCosts }, costs: costList,
     partners: Object.values(partners).map(r0).map(p => ({ ...p, settled: settled['partner' + p.user_id]?.amount_cents ?? null })),
