@@ -1,288 +1,210 @@
-var FIN_CUR = '$';
-// FINANCES MODULE v2
-// Complete financial dashboard with charts, KPIs, and detailed tracking
+// FINANCES — partage du net entre modèles, agence de chatting, associés et compte principal.
+// Le serveur n'envoie à chacun que ses propres chiffres. Réutilise rvEsc, rvEur, rvToast (reveal.js), PLAT (platforms.js).
 
-var financeChartMonthly = null;
-var financeChartByModel = null;
-var financeChartBySource = null;
-var financePaymentFilter = { model: '', month: '', status: '' };
+var fin = { tab: 'month', month: '', data: null, cfg: null, open: {} };
+var FIN_COL = { model: '#D61F8C', chatting: '#D97706', partner: '#0D9488', me: '#1449E6', costs: '#71717A', todo: '#DC2626' };
+var FIN_PLATS = ['reveal', 'telegram', 'mym', 'onlyfans'];
 
-async function renderFinance() {
+function finApi(method, url, body) {
+  return fetch('/api/finances' + url, { method: method, credentials: 'include', headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined })
+    .then(function(r) { return r.json().catch(function() { return {}; }).then(function(j) { if (!r.ok) throw new Error(j.error || ('Erreur ' + r.status)); return j; }); });
+}
+function finMonthName(m, short) { var s = new Date(m + '-15T12:00:00').toLocaleDateString('fr-FR', short ? { month: 'short', year: '2-digit' } : { month: 'long', year: 'numeric' }); return s.charAt(0).toUpperCase() + s.slice(1); }
+function finDay(d) { var x = new Date(d + 'T12:00:00'); return (x.getDate() === 1 ? '1er' : x.getDate()) + ' ' + x.toLocaleDateString('fr-FR', { month: 'long' }); }
+function finShift(m, n) { return new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7) - 1 + n, 1)).toISOString().slice(0, 7); }
+function finPct(v, t) { return t ? (v / t * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 }) + ' %' : '–'; }
+function finDot(c) { return '<span class="fin-dot" style="background:' + c + '"></span>'; }
+function finTag(txt, kind) { return '<span class="fin-tag ' + kind + '">' + txt + '</span>'; }
+
+function renderFinance() {
   if (!isAdmin()) return;
-  var container = document.getElementById('finance-content');
-  if (!container) return;
-  container.innerHTML = '<div style="text-align:center;padding:40px;color:var(--text-tertiary)">' + t('common.loading') + '</div>';
+  var c = document.getElementById('finance-content');
+  if (!c) return;
+  if (!fin.data) c.innerHTML = '<div class="skeleton-card" style="height:220px"></div>';
+  return finApi('GET', '/' + (fin.month ? '?month=' + fin.month : '')).then(function(o) {
+    fin.data = o; fin.month = o.month;
+    if (!o.owner && fin.tab === 'settings') fin.tab = 'month';
+    finRender();
+  }).catch(function(e) { c.innerHTML = '<div class="empty-state"><div class="empty-state-title">' + rvEsc(e.message) + '</div></div>'; });
+}
+function finSetTab(t) { fin.tab = t; finRender(); }
+function finGoMonth(n) { fin.month = finShift(fin.month, n); renderFinance(); }
 
-  var f = function(url) { return fetch(url, { credentials: 'include' }).then(function(r) { return r.ok ? r.json() : null; }); };
-  var [summary, monthly, breakdown, payments, objectives, due, commissions] = await Promise.all([
-    f('/api/finance/summary'),
-    f('/api/finance/monthly'),
-    f('/api/finance/breakdown'),
-    f('/api/payments'),
-    f('/api/model-revenue-objectives'),
-    f('/api/finance/due'),
-    f('/api/finance/commissions')
-  ]);
-
-  FIN_CUR = (summary && summary.currency) || '$';
-  if (!summary) summary = { currentMonth: { revenue: 0, ppv: 0, tips: 0, month: '' }, previousMonth: { revenue: 0 }, variation: 0, objective: { target: 0, current: 0 }, due: { count: 0, total: 0 } };
-  if (!monthly) monthly = [];
-  if (!breakdown) breakdown = { byModel: [], bySource: { ppv: 0, tips: 0 } };
-  if (!payments) payments = [];
-  if (!objectives) objectives = [];
-  if (!due) due = [];
-  if (!commissions) commissions = { monthlyCommission: 0, yearlyCommission: 0, byModel: [] };
-
-  var curMonth = new Date().toISOString().slice(0, 7);
-  var variationColor = summary.variation >= 0 ? 'var(--green)' : 'var(--red)';
-  var variationIcon = summary.variation >= 0 ? '↑' : '↓';
-  var objPct = summary.objective.target > 0 ? Math.min(100, Math.round(summary.objective.current / summary.objective.target * 100)) : 0;
-
-  container.innerHTML = ''
-    // === KPIs ===
-    + (summary.source === 'reveal' ? '<div style="font-size:12px;color:var(--text-tertiary);margin-bottom:10px">Chiffres officiels Reveal en € nets (après TVA et frais Reveal), mis à jour toutes les 15 min. La variation compare à la même date le mois dernier.</div>' : '')
-    + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-bottom:24px">'
-    + '<div class="stat-card"><div class="stat-value" style="color:var(--green);font-size:28px">' + FIN_CUR + summary.currentMonth.revenue.toLocaleString(undefined, {maximumFractionDigits:0}) + '</div><div class="stat-label">' + t('finance.revenue_total') + ' — ' + summary.currentMonth.month + '</div></div>'
-    + '<div class="stat-card"><div class="stat-value" style="color:var(--text-secondary);font-size:20px">' + FIN_CUR + summary.previousMonth.revenue.toLocaleString(undefined, {maximumFractionDigits:0}) + '</div><div class="stat-label" style="display:flex;align-items:center;gap:6px;justify-content:center">' + t('finance.prev_month') + ' <span style="color:' + variationColor + ';font-weight:700;font-size:14px">' + variationIcon + ' ' + Math.abs(summary.variation) + '%</span></div></div>'
-    + '<div class="stat-card"><div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:6px"><span style="color:var(--text-secondary)">' + t('finance.objective') + '</span><span style="color:var(--accent);font-weight:700">' + objPct + '%</span></div>'
-    + '<div style="height:8px;background:var(--bg-base);border-radius:4px;overflow:hidden;margin-bottom:6px"><div style="height:100%;width:' + objPct + '%;background:' + (objPct >= 100 ? 'var(--green)' : 'var(--accent)') + ';border-radius:4px;transition:width 0.5s"></div></div>'
-    + '<div style="font-size:12px;color:var(--text-tertiary);text-align:center">' + FIN_CUR + summary.objective.current.toLocaleString(undefined, {maximumFractionDigits:0}) + ' / ' + FIN_CUR + summary.objective.target.toLocaleString(undefined, {maximumFractionDigits:0}) + '</div></div>'
-    + '<div class="stat-card"><div class="stat-value" style="color:var(--yellow);font-size:22px">' + summary.due.count + '</div><div class="stat-label">' + t('finance.pending_payments') + ' — ' + FIN_CUR + summary.due.total.toLocaleString(undefined, {maximumFractionDigits:0}) + '</div></div>'
-    + '</div>'
-
-    // === Revenue chart 12 months + Pie charts ===
-    + '<div style="display:grid;grid-template-columns:2fr 1fr;gap:16px;margin-bottom:24px">'
-    + '<div class="panel" style="padding:20px"><h3 style="font-size:15px;font-weight:700;color:var(--accent-blue-light);margin-bottom:16px">' + t('finance.monthly_revenue') + '</h3><div style="position:relative;height:330px"><canvas id="finance-chart-monthly"></canvas></div></div>'
-    + '<div style="display:grid;gap:16px">'
-    + '<div class="panel" style="padding:20px"><h3 style="font-size:13px;font-weight:700;color:var(--accent-blue-light);margin-bottom:12px">' + t('finance.by_model') + '</h3><div style="position:relative;height:200px"><canvas id="finance-chart-model"></canvas></div></div>'
-    + '<div class="panel" style="padding:20px"><h3 style="font-size:13px;font-weight:700;color:var(--accent-blue-light);margin-bottom:12px">' + t('finance.by_source') + '</h3><div style="position:relative;height:200px"><canvas id="finance-chart-source"></canvas></div></div>'
-    + '</div></div>'
-
-    // === Due this month ===
-    + (due.length > 0 ? '<div class="panel" style="padding:20px;margin-bottom:20px;border-left:3px solid var(--yellow)">'
-    + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px"><h3 style="font-size:15px;font-weight:700;color:var(--yellow)">' + t('finance.due_this_month') + '</h3><span style="font-size:18px;font-weight:800;color:var(--yellow)">' + FIN_CUR + due.reduce(function(s, d) { return s + parseFloat(d.amount || 0); }, 0).toLocaleString(undefined, {maximumFractionDigits:0}) + '</span></div>'
-    + '<div style="display:grid;gap:8px">' + due.map(function(d) {
-      return '<div style="display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:var(--bg-elevated);border-radius:8px">'
-        + '<strong>' + d.model_name + '</strong>'
-        + '<div style="display:flex;align-items:center;gap:12px"><span style="font-size:16px;font-weight:700;color:var(--yellow)">' + FIN_CUR + parseFloat(d.amount).toFixed(2) + '</span>'
-        + '<button class="btn" style="font-size:11px;padding:4px 12px;background:var(--green-bg);color:var(--green);border:none;cursor:pointer;border-radius:6px" onclick="markPaymentPaid(' + d.id + ')">' + t('finance.mark_paid') + '</button></div></div>';
-    }).join('') + '</div></div>' : '')
-
-    // === Commission recap ===
-    + '<div class="panel" style="padding:20px;margin-bottom:20px">'
-    + '<h3 style="font-size:15px;font-weight:700;color:var(--accent-blue-light);margin-bottom:16px">' + t('finance.agency_commissions') + '</h3>'
-    + '<div class="grid-2col" style="gap:14px;margin-bottom:16px">'
-    + '<div style="background:var(--bg-elevated);padding:14px;border-radius:10px;text-align:center"><div style="font-size:22px;font-weight:800;color:var(--accent)">' + FIN_CUR + commissions.monthlyCommission.toLocaleString(undefined, {maximumFractionDigits:0}) + '</div><div style="font-size:12px;color:var(--text-tertiary)">' + t('finance.this_month_commission') + '</div></div>'
-    + '<div style="background:var(--bg-elevated);padding:14px;border-radius:10px;text-align:center"><div style="font-size:22px;font-weight:800;color:var(--green)">' + FIN_CUR + commissions.yearlyCommission.toLocaleString(undefined, {maximumFractionDigits:0}) + '</div><div style="font-size:12px;color:var(--text-tertiary)">' + t('finance.yearly_commission') + '</div></div>'
-    + '</div>'
-    + (commissions.byModel.length > 0 ? '<div style="display:grid;gap:6px">' + commissions.byModel.map(function(cm) {
-      return '<div style="display:flex;justify-content:space-between;padding:8px 12px;background:var(--bg-elevated);border-radius:6px;font-size:13px"><span>' + cm.model_name + '</span><div><span style="color:var(--text-tertiary);margin-right:12px">' + FIN_CUR + parseFloat(cm.revenue).toLocaleString(undefined, {maximumFractionDigits:0}) + ' rev</span><span style="color:var(--accent);font-weight:700">' + FIN_CUR + parseFloat(cm.commission).toLocaleString(undefined, {maximumFractionDigits:0}) + ' comm</span></div></div>';
-    }).join('') + '</div>' : '')
-    + '</div>'
-
-    // === Payments table with filters ===
-    + '<div class="panel" style="padding:20px;margin-bottom:20px">'
-    + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:10px">'
-    + '<h3 style="font-size:15px;font-weight:700;color:var(--accent-blue-light)">' + t('finance.payments') + '</h3>'
-    + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
-    + '<select id="fin-filter-model" onchange="financePaymentFilter.model=this.value;renderFinancePayments()" class="form-input" style="font-size:11px;padding:4px 8px;width:auto"><option value="">' + t('finance.all_models') + '</option>' + (allModels||[]).map(function(m) { return '<option value="' + m.name + '">' + m.name + '</option>'; }).join('') + '</select>'
-    + '<select id="fin-filter-status" onchange="financePaymentFilter.status=this.value;renderFinancePayments()" class="form-input" style="font-size:11px;padding:4px 8px;width:auto"><option value="">' + t('finance.all_statuses') + '</option><option value="pending">' + t('finance.pending') + '</option><option value="paid">' + t('finance.paid') + '</option></select>'
-    + '<button class="btn" style="font-size:11px;padding:4px 12px;background:var(--bg-elevated);color:var(--accent);border:none;cursor:pointer;border-radius:6px" onclick="exportPaymentsCSV()">📥 CSV</button>'
-    + '<button class="btn btn-primary" style="font-size:11px;padding:4px 12px" onclick="showPaymentForm()">+ ' + t('common.add') + '</button>'
-    + '</div></div>'
-    + '<div id="payment-form-wrap"></div>'
-    + '<div id="finance-payments-table"></div>'
-    + '</div>'
-
-    // === Revenue objectives ===
-    + '<div class="panel" style="padding:20px;margin-bottom:20px">'
-    + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">'
-    + '<h3 style="font-size:15px;font-weight:700;color:var(--accent-blue-light)">' + t('finances.revenue_objectives') + ' — ' + curMonth + '</h3>'
-    + '<button class="btn btn-primary" style="font-size:12px" onclick="showRevenueObjForm()">+ ' + t('common.add') + '</button>'
-    + '</div>'
-    + '<div id="revenue-obj-form-wrap"></div>'
-    + '<div style="display:grid;gap:10px">'
-    + objectives.filter(function(o) { return o.month === curMonth; }).map(function(o) {
-      var pct = parseFloat(o.target) > 0 ? Math.min(100, Math.round((parseFloat(o.current) / parseFloat(o.target)) * 100)) : 0;
-      return '<div style="background:var(--bg-elevated);padding:12px;border-radius:8px">'
-        + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><strong>' + o.model_name + '</strong>'
-        + '<div style="display:flex;align-items:center;gap:8px"><input type="number" value="' + o.current + '" onchange="updateRevenueObj(' + o.id + ',{current:this.value})" style="width:80px;background:var(--bg-base);border:1px solid var(--border);color:var(--text);padding:4px 8px;border-radius:6px;font-size:12px;font-family:inherit;text-align:right">'
-        + '<span style="font-size:13px;color:var(--text-tertiary)">/ ' + FIN_CUR + parseFloat(o.target).toFixed(0) + '</span><span style="font-size:12px;font-weight:700;color:' + (pct >= 100 ? 'var(--green)' : 'var(--accent)') + '">' + pct + '%</span></div></div>'
-        + '<div style="height:6px;background:var(--bg-base);border-radius:3px;overflow:hidden"><div style="height:100%;width:' + pct + '%;background:' + (pct >= 100 ? 'var(--green)' : 'var(--accent)') + ';border-radius:3px"></div></div></div>';
-    }).join('') || '<div style="color:var(--text-tertiary);text-align:center;padding:16px">' + t('finances.no_objective') + '</div>'
-    + '</div></div>';
-
-  // Store data for filtering
-  window._financePayments = payments;
-  renderFinancePayments();
-
-  // Render charts
-  renderFinanceCharts(monthly, breakdown);
+function finRender() {
+  var c = document.getElementById('finance-content'), o = fin.data;
+  var sub = document.getElementById('finance-sub');
+  if (sub) sub.textContent = o.owner ? 'Qui touche quoi, après la commission des plateformes' : 'Tes modèles et ta part, après la commission des plateformes';
+  var tabs = [['month', 'Mois'], ['invoices', 'Factures chatting']].concat(o.owner ? [['settings', 'Réglages']] : []);
+  c.innerHTML = '<div class="fin-head"><div class="plat-seg">' + tabs.map(function(t) { return '<button class="' + (fin.tab === t[0] ? 'on' : '') + '" onclick="finSetTab(\'' + t[0] + '\')">' + t[1] + '</button>'; }).join('') + '</div>'
+    + (fin.tab === 'settings' ? '' : '<div class="fin-month"><button class="btn btn-ghost" aria-label="Mois précédent" onclick="finGoMonth(-1)"' + (o.month <= o.first_month ? ' disabled' : '') + '>‹</button><strong>' + finMonthName(o.month) + '</strong>'
+      + '<button class="btn btn-ghost" aria-label="Mois suivant" onclick="finGoMonth(1)"' + (o.month >= o.current ? ' disabled' : '') + '>›</button></div>') + '</div><div id="fin-body"></div>';
+  var b = document.getElementById('fin-body');
+  ({ month: finMonth, invoices: finInvoices, settings: finSettings }[fin.tab] || finMonth)(b);
 }
 
-function renderFinancePayments() {
-  var payments = window._financePayments || [];
-  var filtered = payments;
-  if (financePaymentFilter.model) filtered = filtered.filter(function(p) { return p.model_name === financePaymentFilter.model; });
-  if (financePaymentFilter.status) filtered = filtered.filter(function(p) { return p.status === financePaymentFilter.status; });
-
-  var el = document.getElementById('finance-payments-table');
-  if (!el) return;
-  el.innerHTML = '<table class="table mobile-cards"><thead><tr><th>' + t('finance.model_col') + '</th><th>' + t('finance.month_col') + '</th><th>' + t('finance.amount') + '</th><th>' + t('common.status') + '</th><th>' + t('common.notes') + '</th><th></th></tr></thead><tbody>'
-    + filtered.map(function(p) {
-      var stColor = p.status === 'paid' ? 'var(--green)' : p.status === 'pending' ? 'var(--yellow)' : 'var(--red)';
-      var stBg = p.status === 'paid' ? 'var(--green-bg)' : p.status === 'pending' ? 'var(--yellow-bg)' : 'var(--red-bg)';
-      return '<tr><td data-label="" class="mc-title"><strong>' + p.model_name + '</strong></td>'
-        + '<td data-label="' + t('finance.month_col') + '" class="mc-half">' + p.month + '</td>'
-        + '<td data-label="' + t('finance.amount') + '" class="mc-half" style="color:var(--green);font-weight:700">' + FIN_CUR + parseFloat(p.amount).toFixed(2) + '</td>'
-        + '<td data-label="' + t('common.status') + '" class="mc-half"><select onchange="updatePayment(' + p.id + ',{status:this.value})" style="background:' + stBg + ';color:' + stColor + ';border:none;padding:4px 8px;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit"><option value="pending"' + (p.status === 'pending' ? ' selected' : '') + '>' + t('finance.pending') + '</option><option value="paid"' + (p.status === 'paid' ? ' selected' : '') + '>' + t('finance.paid') + '</option><option value="cancelled"' + (p.status === 'cancelled' ? ' selected' : '') + '>' + t('cp.status_cancelled') + '</option></select></td>'
-        + '<td data-label="' + t('common.notes') + '" class="mc-full" style="font-size:12px;color:var(--text-secondary)">' + (p.notes || '-') + '</td>'
-        + '<td data-label=""><button class="btn-delete-small" onclick="deletePayment(' + p.id + ')">✕</button></td></tr>';
-    }).join('') || '<tr><td colspan="6">' + emptyStateHTML('dollar', t('finances.no_payment')) + '</td></tr>'
-    + '</tbody></table>';
+// ---------- mois ----------
+function finDiff(cur, prev, o) {
+  if (!prev) return '';
+  var d = (cur - prev) / Math.abs(prev) * 100;
+  return '<span style="color:' + (d >= 0 ? 'var(--accent-green)' : 'var(--accent-red)') + ';font-weight:600">' + (d >= 0 ? '+' : '') + d.toLocaleString('fr-FR', { maximumFractionDigits: 0 }) + ' %</span> vs ' + finMonthName(o.prev_month).toLowerCase().split(' ')[0] + (o.month === o.current ? ' au même jour' : '');
 }
-
-function renderFinanceCharts(monthly, breakdown) {
-  // === Monthly revenue bar chart (stacked by model) ===
-  var chartColors = ['#3B82F6', '#22D3EE', '#10B981', '#8B5CF6', '#F59E0B', '#EF4444', '#6366F1', '#84CC16'];
-  var months = [];
-  var modelSet = {};
-  monthly.forEach(function(r) {
-    if (months.indexOf(r.month) === -1) months.push(r.month);
-    modelSet[r.model_name] = true;
-  });
-  var modelNames = Object.keys(modelSet).slice(0, 8);
-  if (modelNames.length > 5) {
-    var topModels = {};
-    monthly.forEach(function(r) { topModels[r.model_name] = (topModels[r.model_name] || 0) + parseFloat(r.revenue); });
-    modelNames = Object.keys(topModels).sort(function(a, b) { return topModels[b] - topModels[a]; }).slice(0, 5);
-  }
-
-  var datasets = modelNames.map(function(name, i) {
-    return {
-      label: name,
-      data: months.map(function(m) {
-        var row = monthly.find(function(r) { return r.month === m && r.model_name === name; });
-        return row ? parseFloat(row.revenue) : 0;
-      }),
-      backgroundColor: modelColor(null, name),
-      keepColor: true,
-      borderRadius: 0,
-      maxBarThickness: 26
-    };
-  });
-
-  var ctx1 = document.getElementById('finance-chart-monthly');
-  if (ctx1) {
-    if (financeChartMonthly) financeChartMonthly.destroy();
-    financeChartMonthly = new Chart(ctx1.getContext('2d'), {
-      type: 'bar',
-      data: { labels: months.map(function(m) { return new Date(m + '-15T12:00:00Z').toLocaleDateString('fr-FR', { month: 'short', year: '2-digit' }); }), datasets: datasets },
-      options: {
-        responsive: true, maintainAspectRatio: false,
-        plugins: { legend: { labels: chartDarkLegend }, tooltip: chartDarkTooltip },
-        scales: {
-          x: { stacked: true, grid: { display: false }, ticks: chartDarkTicks },
-          y: { stacked: true, grid: chartDarkGrid, ticks: Object.assign({}, chartDarkTicks, { callback: function(v) { return '' + FIN_CUR + v; } }) }
-        }
-      }
+function finWarnings(o) {
+  var w = [];
+  if (o.stale.length) w.push('Chiffres incomplets : ' + o.stale.map(function(s) { return rvEsc(s.name) + ' ' + s.platform + ' (coupé depuis ' + (s.since ? new Date(s.since).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) : 'le début') + ')'; }).join(', ') + '.');
+  if (o.owner) {
+    if (o.total.todo > 0) w.push('<strong>' + rvEur(o.total.todo) + '</strong> pas encore partagés : il manque un pourcentage pour ' + o.models.filter(function(m) { return m.todo > 0; }).map(function(m) { return rvEsc(m.name); }).join(', ') + '. <a href="#" onclick="finSetTab(\'settings\');return false">Compléter</a>');
+    o.models.forEach(function(m) {
+      if (m.reveal_gap) w.push('Reveal verse <strong>' + String(m.reveal_gap.real).replace('.', ',') + ' %</strong> à ' + rvEsc(m.name) + ' au lieu de ' + String(m.reveal_gap.want).replace('.', ',') + ' % : ' + rvEur(Math.abs(m.reveal_gap.cents)) + (m.reveal_gap.cents > 0 ? ' de trop' : ' en moins') + ' sur le mois. À corriger chez Reveal ou dans les Réglages.');
     });
   }
+  return w.length ? '<div class="fin-warn">' + w.map(function(x) { return '<div>' + x + '</div>'; }).join('') + '</div>' : '';
+}
+function finMonth(b) {
+  var o = fin.data, t = o.total;
+  if (o.owner && !o.models.length) { b.innerHTML = finWarnings(o) + '<div class="panel" style="padding:28px;text-align:center;color:var(--text-tertiary)">Aucune vente ce mois-ci.</div>'; return; }
+  if (!o.owner && !o.models.length) { b.innerHTML = '<div class="panel" style="padding:28px;text-align:center;color:var(--text-tertiary)">Rien pour toi sur ce mois.</div>'; return; }
+  var chat = rvEsc(o.chatting_name || 'Chatting');
+  var parts = o.owner
+    ? [['me', 'Toi', t.left]].concat(o.partners.map(function(p) { return ['partner', rvEsc(p.name), p.amount]; }), [['model', 'Modèles', t.model], ['chatting', chat, t.chatting], ['costs', 'Frais', t.costs], ['todo', 'À compléter', t.todo]])
+    : [['partner', 'Toi', t.partner], ['model', 'Modèles', t.model], ['chatting', chat, t.chatting]];
+  parts = parts.filter(function(p) { return p[2] > 0; });
+  var sum = parts.reduce(function(s, p) { return s + p[2]; }, 0);
+  var mineVal = o.owner ? t.left : t.partner, minePrev = o.owner ? o.prev.left : o.prev.partner;
 
-  // === Pie chart by model ===
-  var ctx2 = document.getElementById('finance-chart-model');
-  if (ctx2 && breakdown.byModel.length > 0) {
-    var topByModel = breakdown.byModel.slice(0, 6);
-    if (financeChartByModel) financeChartByModel.destroy();
-    financeChartByModel = new Chart(ctx2.getContext('2d'), {
-      type: 'doughnut',
-      data: {
-        labels: topByModel.map(function(r) { return r.model_name; }),
-        datasets: [{ data: topByModel.map(function(r) { return parseFloat(r.revenue); }), keepColor: true, backgroundColor: topByModel.map(function(r) { return modelColor(null, r.model_name); }), borderColor: CHART_SURFACE, borderWidth: 3, borderRadius: 4, hoverOffset: 4 }]
-      },
-      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: chartDarkLegend }, tooltip: chartDarkTooltip } }
-    });
-  }
-
-  // === Pie chart by source ===
-  var ctx3 = document.getElementById('finance-chart-source');
-  if (ctx3) {
-    var ppv = parseFloat(breakdown.bySource.ppv || 0);
-    var tips = parseFloat(breakdown.bySource.tips || 0);
-    var subs = parseFloat(breakdown.bySource.subs || 0), other = parseFloat(breakdown.bySource.other || 0);
-    if (ppv + tips + subs + other > 0) {
-      if (financeChartBySource) financeChartBySource.destroy();
-      financeChartBySource = new Chart(ctx3.getContext('2d'), {
-        type: 'doughnut',
-        data: {
-          labels: breakdown.source === 'reveal' ? ['PPV', 'Pourboires', 'Abonnements', 'Autres'] : ['PPV', 'Tips'],
-          datasets: [{ data: breakdown.source === 'reveal' ? [ppv, tips, subs, other] : [ppv, tips], backgroundColor: ['#3B82F6', '#22D3EE', '#8B5CF6', '#F59E0B'], borderWidth: 0 }]
-        },
-        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: chartDarkLegend }, tooltip: chartDarkTooltip } }
-      });
-    }
-  }
+  b.innerHTML = finWarnings(o)
+    + '<div class="fin-top"><div class="panel fin-hero"><div class="fin-label">Ce qu\'il te reste</div><div class="fin-big">' + rvEur(mineVal) + '</div><div class="fin-sub">' + finDiff(mineVal, minePrev, o) + '</div></div>'
+    + '<div class="panel fin-hero"><div class="fin-label">Net après plateformes</div><div class="fin-big" style="color:var(--text-primary)">' + rvEur(t.net) + '</div><div class="fin-sub">CA hors TVA ' + rvEur(t.ca) + (o.prev.net ? ' · ' + finDiff(t.net, o.prev.net, o) : '') + '</div></div></div>'
+    + '<div class="panel fin-pad"><div class="fin-title">' + (o.owner ? 'Le partage du mois' : 'Le partage de tes modèles') + '</div><div class="fin-bar">' + parts.map(function(p) { return '<span style="flex:' + (p[2] / sum) + ' 0 0;background:' + FIN_COL[p[0]] + '" title="' + p[1] + ' : ' + rvEur(p[2]) + '"></span>'; }).join('') + '</div>'
+    + '<div class="fin-legend">' + parts.map(function(p) { return '<div>' + finDot(FIN_COL[p[0]]) + '<span>' + p[1] + '</span><strong>' + rvEur(p[2]) + '</strong><em>' + finPct(p[2], t.net) + '</em></div>'; }).join('') + '</div></div>'
+    + finTable(o, chat)
+    + (o.owner ? finSettleList(o) : '')
+    + '<div class="panel fin-pad"><div class="fin-title">Mois par mois</div><div style="position:relative;height:280px;margin-top:10px"><canvas id="fin-chart"></canvas></div></div>';
+  finChart(o, chat);
+}
+function finToggle(k) { fin.open[k] = !fin.open[k]; finRender(); }
+function finTable(o, chat) {
+  var hasPartner = o.owner && o.partners.length;
+  var who = { me: 'Toi seul', shared: 'Toi + ', partner: ' solo' };
+  var cells = function(x, m) {
+    var v = function(n, c) { return '<td' + (c ? ' style="font-weight:700;color:' + c + '"' : '') + '>' + (n ? rvEur(n) : '<span class="fin-nil">–</span>') + '</td>'; };
+    return v(x.net) + v(o.owner ? x.me : x.partner, 'var(--text-primary)') + v(x.model) + v(x.chatting) + (hasPartner ? v(x.partner) : '');
+  };
+  return '<div class="panel" style="padding:0;overflow:auto;margin-bottom:16px"><div class="fin-title" style="padding:18px 18px 4px">Par modèle</div><table class="table fin-table"><thead><tr><th>Modèle</th><th>Net</th><th>Toi</th><th>Sa part</th><th>' + chat + '</th>' + (hasPartner ? '<th>Associé</th>' : '') + '</tr></thead><tbody>'
+    + o.models.map(function(m) {
+      var k = m.model_id ? 'm' + m.model_id : 'x' + m.name, op = fin.open[k];
+      var tag = !m.manager ? (o.owner ? 'pas réglée' : '') : m.manager === 'me' ? who.me : o.owner ? (m.manager === 'shared' ? who.shared + rvEsc(m.partner_name || 'associé') : rvEsc(m.partner_name || 'Associé') + who.partner) : m.manager === 'shared' ? 'En commun' : 'Solo';
+      var id = rvEsc(k).replace(/\\/g, '');
+      return '<tr class="fin-row" data-k="' + id + '" onclick="finToggle(this.dataset.k)"><td><button class="fin-exp" aria-expanded="' + !!op + '" aria-label="Détail par plateforme">' + (op ? '▾' : '▸') + '</button>' + finDot(modelColor(m.model_id, m.name)) + '<span><strong>' + rvEsc(m.name) + '</strong><small>' + tag + '</small></span></td>' + cells(m) + '</tr>'
+        + (op ? FIN_PLATS.filter(function(p) { return m.platforms[p] && m.platforms[p].net; }).map(function(p) { return '<tr class="fin-detail"><td>' + finDot(PLAT[p].color) + PLAT[p].label + '</td>' + cells(m.platforms[p]) + '</tr>'; }).join('') : '');
+    }).join('')
+    + (o.owner && o.total.costs ? o.costs.map(function(c) { return '<tr class="fin-detail"><td>Frais : ' + rvEsc(c.label) + '</td><td></td><td>−' + rvEur(c.amount) + '</td><td></td><td></td>' + (hasPartner ? '<td></td>' : '') + '</tr>'; }).join('') : '')
+    + '</tbody><tfoot><tr><td>Total</td>' + cells(o.owner ? Object.assign({}, o.total, { me: o.total.left }) : o.total) + '</tr></tfoot></table></div>';
 }
 
-async function markPaymentPaid(id) {
-  await fetch('/api/payments/' + id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify({ status: 'paid' }) });
-  showToast(t('finance.marked_paid'), 'success');
-  renderFinance();
+// qui a été réglé
+function finSettleList(o) {
+  var rows = o.models.filter(function(m) { return m.model_id && m.model > 0 && m.manager !== 'partner'; }).map(function(m) { return { kind: 'model', ref: m.model_id, name: m.name, amount: m.model, rv: (m.platforms.reveal || {}).model || 0, done: o.settled_models[m.model_id] }; })
+    .concat(o.partners.filter(function(p) { return p.user_id; }).map(function(p) {
+      // sur ses solos l'associé encaisse lui-même : ici, seulement les modèles communes
+      var amt = o.models.filter(function(m) { return m.manager === 'shared' && m.partner_user_id === p.user_id; }).reduce(function(s, m) { return s + m.partner; }, 0);
+      return { kind: 'partner', ref: p.user_id, name: p.name, amount: amt, rv: 0, note: 'modèles en commun', done: p.settled };
+    })).filter(function(r) { return r.amount > 0; });
+  if (!rows.length) return '';
+  return '<div class="panel fin-pad"><div class="fin-title">À régler pour ' + finMonthName(o.month).toLowerCase() + '</div><div class="fin-sub" style="margin-bottom:8px">Coche quand c\'est payé. Pour une modèle, le paiement s\'affiche aussi dans ses stats.</div>'
+    + rows.map(function(r) {
+      var done = r.done != null;
+      return '<label class="fin-settle"><input type="checkbox"' + (done ? ' checked' : '') + ' onchange="finSettle(\'' + r.kind + '\',' + r.ref + ',' + r.amount + ',this)"><span class="fin-grow"><strong>' + rvEsc(r.name) + '</strong><small>' + (r.note || (r.rv ? 'dont ' + rvEur(r.rv) + ' sur Reveal' : 'modèle')) + '</small></span>'
+        + (done && Math.abs(r.done - r.amount) > 99 ? '<small class="fin-tag warn">réglé ' + rvEur(r.done) + '</small>' : done ? finTag('Réglé', 'ok') : '') + '<strong>' + rvEur(r.amount) + '</strong></label>';
+    }).join('') + '</div>';
+}
+function finSettle(kind, ref, amount, el) {
+  el.disabled = true;
+  finApi('PUT', '/settle', { month: fin.month, kind: kind, ref: ref, amount: amount, done: el.checked }).then(function() { rvToast(el.checked ? 'Marqué comme réglé' : 'Remis à régler', 'success'); renderFinance(); })
+    .catch(function(e) { el.checked = !el.checked; el.disabled = false; rvToast(e.message, 'error'); });
 }
 
-function exportPaymentsCSV() {
-  window.open('/api/export/payments', '_blank');
+function finChart(o, chat) {
+  var cv = document.getElementById('fin-chart');
+  if (!cv || typeof Chart === 'undefined') return;
+  var old = Chart.getChart(cv); if (old) old.destroy();
+  var ev = o.evolution, i = ev.findIndex(function(e) { return e.net; });
+  ev = i > 0 ? ev.slice(i) : ev;
+  var defs = o.owner ? [['me', 'Toi'], ['partner', 'Associés'], ['model', 'Modèles'], ['chatting', o.chatting_name || 'Chatting'], ['costs', 'Frais'], ['todo', 'À compléter']] : [['partner', 'Ta part']];
+  var sets = defs.map(function(d) { return { label: d[1], data: ev.map(function(e) { return (e[d[0]] || 0) / 100; }), backgroundColor: FIN_COL[d[0]], finColor: FIN_COL[d[0]], keepColor: true, borderRadius: 2, maxBarThickness: 34, stack: 's' }; }).filter(function(s) { return s.data.some(function(v) { return v; }); });
+  var eur = function(v) { return v.toLocaleString('fr-FR', { maximumFractionDigits: 0 }) + ' €'; };
+  new Chart(cv, { type: 'bar', data: { labels: ev.map(function(e) { return finMonthName(e.month, true); }), datasets: sets }, options: {
+    noPeak: true, responsive: true, maintainAspectRatio: false,
+    onClick: function(e, els) { if (els.length) { fin.month = ev[els[0].index].month; renderFinance(); } },
+    plugins: { legend: { display: sets.length > 1, position: 'bottom', labels: { usePointStyle: true, boxWidth: 8, boxHeight: 8, color: '#A1A1AA', generateLabels: function(ch) { return ch.data.datasets.map(function(d, i) { return { text: d.label, fillStyle: d.finColor, strokeStyle: d.finColor, fontColor: '#A1A1AA', pointStyle: 'circle', datasetIndex: i, hidden: !ch.isDatasetVisible(i) }; }); } } }, tooltip: { mode: 'index', callbacks: { label: function(c) { return ' ' + c.dataset.label + ' : ' + eur(c.parsed.y); } } } },
+    scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, beginAtZero: true, ticks: { callback: eur } } } } });
 }
 
-function showPaymentForm() {
-  var wrap = document.getElementById('payment-form-wrap');
-  if (wrap.children.length) { wrap.innerHTML = ''; return; }
-  var modelOpts = (allModels || []).map(function(m) { return '<option value="' + m.id + '">' + m.name + '</option>'; }).join('');
-  wrap.innerHTML = '<div style="display:flex;gap:10px;margin-bottom:16px;flex-wrap:wrap;align-items:end;background:var(--bg-elevated);padding:14px;border-radius:10px">'
-    + '<div><label style="font-size:11px;color:var(--text-tertiary)">' + t('finance.model_col') + '</label><select id="pay-model" class="form-input" style="font-size:12px">' + modelOpts + '</select></div>'
-    + '<div><label style="font-size:11px;color:var(--text-tertiary)">' + t('finance.month_col') + '</label><input type="month" id="pay-month" class="form-input" style="font-size:12px" value="' + new Date().toISOString().slice(0, 7) + '"></div>'
-    + '<div><label style="font-size:11px;color:var(--text-tertiary)">' + t('finances.amount_label') + '</label><input type="number" id="pay-amount" class="form-input" style="font-size:12px;width:100px" placeholder="0"></div>'
-    + '<div><label style="font-size:11px;color:var(--text-tertiary)">' + t('common.notes') + '</label><input type="text" id="pay-notes" class="form-input" style="font-size:12px" placeholder="' + t('student.notes_placeholder') + '"></div>'
-    + '<button class="btn btn-primary" style="font-size:12px" onclick="addPayment()">' + t('common.add') + '</button>'
-    + '</div>';
+// ---------- factures de chatting ----------
+function finInvoices(b) {
+  var o = fin.data, name = rvEsc(o.chatting_name || 'l\'agence de chatting');
+  var st = { open: finTag('En cours', 'info'), due: finTag('À payer', 'warn'), paid: finTag('Payée', 'ok') };
+  b.innerHTML = '<div class="fin-sub" style="margin-bottom:14px">' + (o.owner ? 'Le CRM calcule ce que ' + name + ' doit te facturer. Saisis le montant reçu pour voir l\'écart.' : 'Ce que tu dois renvoyer pour le chatting de tes modèles.') + '</div><div class="fin-inv">'
+    + o.invoices.map(function(i) {
+      var total = o.owner ? i.expected : i.owed, gap = o.owner && i.amount != null ? i.amount - i.expected : null;
+      return '<div class="panel fin-pad"><div class="fin-inv-h"><div><div class="fin-title">Du ' + finDay(i.start) + ' au ' + finDay(i.end) + '</div><div class="fin-sub">Facture reçue le ' + finDay(i.due) + '</div></div>' + (o.owner ? st[i.status] : i.paid_back ? finTag('Réglé', 'ok') : i.status === 'open' ? st.open : finTag('À renvoyer', 'warn')) + '</div>'
+        + '<div class="fin-label" style="margin-top:14px">' + (o.owner ? (i.status === 'open' ? 'Attendu pour l\'instant' : 'Montant attendu') : 'Tu dois') + '</div><div class="fin-big" style="font-size:26px;color:var(--text-primary)">' + rvEur(total) + '</div>'
+        + (o.owner ? '<div class="fin-inv-f"><label>Montant de la facture<input class="form-input" inputmode="decimal" placeholder="Ex. 4 250,00" value="' + (i.amount != null ? String((i.amount / 100).toFixed(2)).replace('.', ',') : '') + '" onchange="finInvoice(\'' + i.start + '\',{amount:this.value})"></label>'
+          + '<button class="btn ' + (i.status === 'paid' ? 'btn-ghost' : 'btn-primary') + '"' + (i.status === 'open' ? ' disabled title="La période n\'est pas terminée"' : '') + ' onclick="finInvoice(\'' + i.start + '\',{paid:' + (i.status !== 'paid') + '})">' + (i.status === 'paid' ? 'Annuler « payée »' : 'Marquer payée') + '</button></div>'
+          + (gap != null ? '<div class="fin-gap ' + (Math.abs(gap) < 100 ? 'ok' : gap > 0 ? 'bad' : 'info') + '">' + (Math.abs(gap) < 100 ? 'La facture correspond.' : gap > 0 ? 'Facturé ' + rvEur(gap) + ' de plus que prévu.' : 'Facturé ' + rvEur(-gap) + ' de moins que prévu.') + '</div>' : '')
+          + i.owed.map(function(w) { return '<label class="fin-settle"><input type="checkbox"' + (w.paid ? ' checked' : '') + ' onchange="finInvoice(\'' + i.start + '\',{partner:' + w.user_id + ',partner_paid:this.checked})"><span class="fin-grow"><strong>' + rvEsc(w.name) + ' te doit</strong><small>coche quand c\'est reçu</small></span><strong>' + rvEur(w.amount) + '</strong></label>'; }).join('') : '')
+        + (i.models.length ? '<details class="fin-det"><summary>Détail par modèle</summary>' + i.models.map(function(m) { return '<div class="fin-line"><span>' + finDot(modelColor(m.model_id, m.name)) + rvEsc(m.name) + '<small>' + FIN_PLATS.filter(function(p) { return m.platforms[p]; }).map(function(p) { return PLAT[p].label + ' ' + rvEur(m.platforms[p]); }).join(' · ') + '</small></span><strong>' + rvEur(m.chatting) + '</strong></div>'; }).join('') + '</details>' : '')
+        + '</div>';
+    }).join('') + '</div>';
+}
+function finInvoice(start, body) {
+  finApi('PUT', '/invoices/' + start, body).then(function() { rvToast('Enregistré', 'success'); return renderFinance(); }).catch(function(e) { rvToast(e.message, 'error'); renderFinance(); });
 }
 
-async function addPayment() {
-  var res = await fetch('/api/payments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-    body: JSON.stringify({ model_id: document.getElementById('pay-model').value, month: document.getElementById('pay-month').value, amount: document.getElementById('pay-amount').value, notes: document.getElementById('pay-notes').value.trim() })
+// ---------- réglages ----------
+function finSettings(b) {
+  b.innerHTML = '<div class="skeleton-card" style="height:220px"></div>';
+  finApi('GET', '/config').then(function(c) { fin.cfg = c; finSettingsRender(b); }).catch(function(e) { b.innerHTML = '<div class="empty-state"><div class="empty-state-title">' + rvEsc(e.message) + '</div></div>'; });
+}
+function finManagerValue(m) { return m.manager === 'me' ? 'me' : m.manager + ':' + (m.partner_user_id || ''); }
+function finSettingsRender(b) {
+  var c = fin.cfg;
+  var inp = function(cls, v, p, label) { return '<input class="form-input fin-pct ' + cls + '"' + (p ? ' data-p="' + p + '"' : '') + ' inputmode="decimal" aria-label="' + label + '" value="' + (v == null ? '' : String(v).replace('.', ',')) + '">'; };
+  var mgr = function(m) {
+    var o = [['me', 'Moi seul']];
+    c.people.forEach(function(p) { o.push(['shared:' + p.id, 'Moi + ' + p.display_name]); });
+    c.people.forEach(function(p) { o.push(['partner:' + p.id, p.display_name + ' solo']); });
+    var v = finManagerValue(m);
+    return '<select class="form-input fin-mgr" onchange="finMgr(this)" aria-label="Gérée par">' + o.map(function(x) { return '<option value="' + x[0] + '"' + (x[0] === v ? ' selected' : '') + '>' + rvEsc(x[1]) + '</option>'; }).join('') + '</select>';
+  };
+  b.innerHTML = '<div class="panel" style="padding:0;overflow:auto;margin-bottom:16px"><div style="padding:18px 18px 6px"><div class="fin-title">Pourcentages par modèle</div><div class="fin-sub">Tout est en % du net, après la commission de la plateforme. Laisse vide si la modèle n\'est pas sur la plateforme. Sur Reveal, le CRM prend ce que la modèle a vraiment touché.</div></div>'
+    + '<table class="table fin-table fin-cfg"><thead><tr><th rowspan="2">Modèle</th><th rowspan="2">Gérée par</th><th rowspan="2">% associé</th><th colspan="4">Part de la modèle</th><th colspan="4">Part du chatting</th></tr><tr>' + [0, 1].map(function() { return FIN_PLATS.map(function(p) { return '<th>' + PLAT[p].label + '</th>'; }).join(''); }).join('') + '</tr></thead><tbody>'
+    + c.models.map(function(m) {
+      return '<tr data-id="' + m.id + '"><td>' + finDot(modelColor(m.id, m.name)) + '<strong>' + rvEsc(m.name) + '</strong></td><td>' + mgr(m) + '</td><td><span' + (m.manager === 'shared' ? '' : ' style="visibility:hidden"') + '>' + inp('fin-pp', m.partner_pct, '', '% associé ' + rvEsc(m.name)) + '</span></td>'
+        + FIN_PLATS.map(function(p) { return '<td>' + inp('fin-mp', m.model_pct[p], p, rvEsc(m.name) + ' ' + PLAT[p].label) + '</td>'; }).join('') + FIN_PLATS.map(function(p) { return '<td>' + inp('fin-cp', m.chatting_pct[p], p, 'Chatting ' + rvEsc(m.name) + ' ' + PLAT[p].label) + '</td>'; }).join('') + '</tr>';
+    }).join('') + '</tbody></table></div>'
+    + '<div class="panel fin-pad"><div class="fin-title">Agence de chatting</div><div class="fin-form"><label>Nom<input class="form-input" id="fin-chat-name" value="' + rvEsc(c.settings.chatting_name || '') + '"></label>'
+    + '<label>Sur les modèles en commun, l\'associé te renvoie<select class="form-input" id="fin-payback">' + [[0, 'Rien, c\'est déjà retiré avant le partage'], [50, 'La moitié du chatting'], [100, 'Tout le chatting']].map(function(x) { return '<option value="' + x[0] + '"' + (Number(c.settings.shared_payback) === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select></label></div>'
+    + '<div class="fin-sub">Sur ses modèles solo, il te renvoie toujours tout.</div><label class="fin-check"><input type="checkbox" id="fin-remind"' + (c.settings.remind ? ' checked' : '') + '> Rappel WhatsApp le 15 et le 1er avec le montant attendu</label></div>'
+    + '<div class="panel fin-pad"><div class="fin-title">Tes autres frais</div><div class="fin-sub">Outils, pub, abonnements. Retirés de ta part seulement.</div><div id="fin-costs">' + c.costs.map(finCostRow).join('') + '</div><button class="btn btn-ghost" style="margin-top:10px" onclick="finAddCost()">+ Ajouter un frais</button></div>'
+    + '<div class="fin-save"><button class="btn btn-primary" onclick="finSave(this)">Enregistrer</button></div>';
+}
+function finMgr(sel) { sel.closest('tr').querySelector('.fin-pp').parentNode.style.visibility = sel.value.indexOf('shared') === 0 ? '' : 'hidden'; }
+function finCostRow(x) {
+  x = x || { from_month: fin.data.current };
+  return '<div class="fin-cost"><input class="form-input c-label" placeholder="Ex. Wysper" aria-label="Nom du frais" value="' + rvEsc(x.label || '') + '"><label>€ par mois<input class="form-input c-eur" inputmode="decimal" value="' + (x.monthly_cents != null ? String(x.monthly_cents / 100).replace('.', ',') : '') + '"></label><label>ou % du net<input class="form-input c-pct" inputmode="decimal" value="' + (x.pct != null ? String(Number(x.pct)).replace('.', ',') : '') + '"></label>'
+    + '<label>Depuis<input type="month" class="form-input c-from" value="' + rvEsc(x.from_month || '') + '"></label><label>Jusqu\'à<input type="month" class="form-input c-to" value="' + rvEsc(x.to_month || '') + '"></label><button class="btn btn-ghost" aria-label="Retirer ce frais" onclick="this.parentNode.remove()">✕</button></div>';
+}
+function finAddCost() { document.getElementById('fin-costs').insertAdjacentHTML('beforeend', finCostRow()); }
+function finSave(btn) {
+  var val = function(root, s) { return root.querySelector(s).value.trim(); };
+  var models = [].map.call(document.querySelectorAll('.fin-cfg tbody tr'), function(tr) {
+    var src = fin.cfg.models.find(function(m) { return m.id === +tr.dataset.id; }), mg = val(tr, '.fin-mgr').split(':'), mp = {}, cp = {};
+    tr.querySelectorAll('.fin-mp').forEach(function(i) { mp[i.dataset.p] = i.value.trim(); });
+    tr.querySelectorAll('.fin-cp').forEach(function(i) { cp[i.dataset.p] = i.value.trim(); });
+    return { id: src.id, name: src.name, manager: mg[0], partner_user_id: mg[1] || null, partner_pct: val(tr, '.fin-pp'), model_pct: mp, chatting_pct: cp };
   });
-  if (res.ok) { showToast(t('finances.payment_added_toast'), 'success'); renderFinance(); }
-}
-
-async function updatePayment(id, data) {
-  await fetch('/api/payments/' + id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify(data) });
-}
-
-async function deletePayment(id) {
-  if (!(await confirmDelete(t('confirm.delete_payment')))) return;
-  await fetch('/api/payments/' + id, { method: 'DELETE', credentials: 'include' });
-  renderFinance();
-}
-
-function showRevenueObjForm() {
-  var wrap = document.getElementById('revenue-obj-form-wrap');
-  if (wrap.children.length) { wrap.innerHTML = ''; return; }
-  var modelOpts = (allModels || []).map(function(m) { return '<option value="' + m.id + '">' + m.name + '</option>'; }).join('');
-  wrap.innerHTML = '<div style="display:flex;gap:10px;margin-bottom:16px;flex-wrap:wrap;align-items:end;background:var(--bg-elevated);padding:14px;border-radius:10px">'
-    + '<div><label style="font-size:11px;color:var(--text-tertiary)">' + t('finance.model_col') + '</label><select id="robj-model" class="form-input" style="font-size:12px">' + modelOpts + '</select></div>'
-    + '<div><label style="font-size:11px;color:var(--text-tertiary)">' + t('finance.month_col') + '</label><input type="month" id="robj-month" class="form-input" style="font-size:12px" value="' + new Date().toISOString().slice(0, 7) + '"></div>'
-    + '<div><label style="font-size:11px;color:var(--text-tertiary)">' + t('coaching.obj_target') + ' (' + FIN_CUR + ')</label><input type="number" id="robj-target" class="form-input" style="font-size:12px;width:100px" placeholder="0"></div>'
-    + '<button class="btn btn-primary" style="font-size:12px" onclick="addRevenueObj()">' + t('common.add') + '</button>'
-    + '</div>';
-}
-
-async function addRevenueObj() {
-  var res = await fetch('/api/model-revenue-objectives', { method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-    body: JSON.stringify({ model_id: document.getElementById('robj-model').value, month: document.getElementById('robj-month').value, target: document.getElementById('robj-target').value })
-  });
-  if (res.ok) { showToast(t('finances.objective_added'), 'success'); renderFinance(); }
-}
-
-async function updateRevenueObj(id, data) {
-  await fetch('/api/model-revenue-objectives/' + id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, credentials: 'include', body: JSON.stringify(data) });
+  var costs = [].map.call(document.querySelectorAll('.fin-cost'), function(r) { return { label: val(r, '.c-label'), monthly: val(r, '.c-eur'), pct: val(r, '.c-pct'), from_month: val(r, '.c-from'), to_month: val(r, '.c-to') }; });
+  btn.disabled = true;
+  finApi('PUT', '/config', { models: models, costs: costs, settings: { chatting_name: document.getElementById('fin-chat-name').value, shared_payback: document.getElementById('fin-payback').value, remind: document.getElementById('fin-remind').checked } })
+    .then(function() { rvToast('Réglages enregistrés', 'success'); fin.tab = 'month'; return renderFinance(); }).catch(function(e) { btn.disabled = false; rvToast(e.message, 'error'); });
 }

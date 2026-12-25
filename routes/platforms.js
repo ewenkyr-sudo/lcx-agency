@@ -11,15 +11,10 @@
 const express = require('express');
 const pool = require('../db/pool');
 const { authMiddleware, adminOnly } = require('../middlewares/auth');
-const { netToGross } = require('../services/mym/ca');
-const { toEurRate } = require('../services/fx');
+const { loadRows, safe } = require('../services/platform-rows');
 
 const router = express.Router();
 const parisDate = (off = 0) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(Date.now() + off * 86400000));
-const NET = `(CASE WHEN p.status = 'paid' THEN p.net_cents WHEN p.status = 'refunded' THEN ROUND(COALESCE(p.net_cents,0) * GREATEST(COALESCE(p.gross_cents,0) - COALESCE(p.refund_cents, p.gross_cents, 0), 0)::numeric / NULLIF(p.gross_cents, 0)) ELSE 0 END)`;
-const GROSS = `(CASE WHEN p.status = 'paid' THEN p.gross_cents WHEN p.status = 'refunded' THEN GREATEST(COALESCE(p.gross_cents,0) - COALESCE(p.refund_cents, p.gross_cents, 0), 0) ELSE 0 END)`;
-// une plateforme pas encore installée (table absente) ne doit pas casser le dashboard ; toute autre erreur remonte
-const safe = (q, v) => pool.query(q, v).then(r => r.rows).catch(e => { if (/does not exist/.test(e.message)) return []; throw e; });
 
 router.get('/summary', authMiddleware, adminOnly, async (req, res) => {
   try {
@@ -43,51 +38,7 @@ async function buildSummary(req) {
     const from = [pFrom, yest].sort()[0], to = [pTo, today].sort()[1];
     const a = req.agencyId, sc = req.modelScope || null;
 
-    // lignes { d, model_id, name, v (centimes TTC), subs }
-    const reveal = await safe(
-      `SELECT to_char(s.date,'YYYY-MM-DD') d, rm.crm_model_id model_id, COALESCE(m.name, rm.display_name, rm.user_name) name,
-              SUM(s.revenue_ttc)::bigint v, SUM(COALESCE(s.revenue_ht, ROUND(s.revenue_ttc / 1.2)))::bigint ht, SUM(COALESCE(s.agency_revenue,0) + COALESCE(s.model_revenue,0))::bigint net, SUM(s.new_subscribers)::int subs
-       FROM reveal_stats_daily s JOIN reveal_models rm ON rm.reveal_model_id = s.reveal_model_id LEFT JOIN models m ON m.id = rm.crm_model_id
-       WHERE s.agency_id = $1 AND s.date BETWEEN $2::date AND $3::date AND ($4::int[] IS NULL OR rm.crm_model_id = ANY($4::int[]))
-       GROUP BY 1,2,3`, [a, from, to, sc]);
-    const telegram = await safe(
-      `SELECT to_char(p.paid_at AT TIME ZONE 'Europe/Paris','YYYY-MM-DD') d, w.crm_model_id model_id, COALESCE(m.name, w.name, p.account_name) name,
-              SUM(${GROSS})::bigint v, SUM(${GROSS})::bigint ht, SUM(${NET})::bigint net, 0 subs
-       FROM wysper_payments p LEFT JOIN wysper_accounts w ON w.agency_id = p.agency_id AND w.telegram_id = p.account_tid LEFT JOIN models m ON m.id = w.crm_model_id
-       WHERE p.agency_id = $1 AND p.currency = 'EUR' AND to_char(p.paid_at AT TIME ZONE 'Europe/Paris','YYYY-MM-DD') BETWEEN $2::text AND $3::text
-         AND ($4::int[] IS NULL OR w.crm_model_id = ANY($4::int[]))
-       GROUP BY 1,2,3`, [a, from, to, sc]);
-    const tgContacts = await safe(
-      `SELECT to_char(c.first_message_at AT TIME ZONE 'Europe/Paris','YYYY-MM-DD') d, COUNT(*)::int n
-       FROM wysper_conversations c LEFT JOIN wysper_accounts w ON w.agency_id = c.agency_id AND w.telegram_id = c.account_tid
-       WHERE c.agency_id = $1 AND to_char(c.first_message_at AT TIME ZONE 'Europe/Paris','YYYY-MM-DD') BETWEEN $2::text AND $3::text
-         AND ($4::int[] IS NULL OR w.crm_model_id = ANY($4::int[])) GROUP BY 1`, [a, from, to, sc]);
-    const mymRaw = await safe(
-      `SELECT to_char(d.date,'YYYY-MM-DD') d, d.model_id, m.name, d.net_cents::bigint net,
-              (SELECT COUNT(*) FROM mym_transactions t WHERE t.model_id = d.model_id AND t.type ILIKE 'abonnement%'
-                 AND (t.at AT TIME ZONE 'Europe/Paris')::date = d.date)::int subs
-       FROM mym_daily d JOIN models m ON m.id = d.model_id
-       WHERE (m.agency_id = $1 OR m.agency_id IS NULL) AND d.date BETWEEN $2::date AND $3::date AND ($4::int[] IS NULL OR d.model_id = ANY($4::int[]))`, [a, from, to, sc]);
-    // jours MyM sans vente mais avec des abonnés (le graphique MyM ne liste que les jours avec du CA)
-    const mymSubsOnly = await safe(
-      `SELECT to_char(t.at AT TIME ZONE 'Europe/Paris','YYYY-MM-DD') d, t.model_id, m.name, COUNT(*)::int subs
-       FROM mym_transactions t JOIN models m ON m.id = t.model_id
-       WHERE (m.agency_id = $1 OR m.agency_id IS NULL) AND t.type ILIKE 'abonnement%' AND ($4::int[] IS NULL OR t.model_id = ANY($4::int[]))
-         AND to_char(t.at AT TIME ZONE 'Europe/Paris','YYYY-MM-DD') BETWEEN $2::text AND $3::text
-         AND NOT EXISTS (SELECT 1 FROM mym_daily d WHERE d.model_id = t.model_id AND d.date = (t.at AT TIME ZONE 'Europe/Paris')::date)
-       GROUP BY 1,2,3`, [a, from, to, sc]);
-    const mym = mymRaw.map(r => { const v = netToGross(r.net); return { ...r, net: Number(r.net), v, ht: v }; }).concat(mymSubsOnly.map(r => ({ ...r, net: 0, v: 0, ht: 0 })));
-
-    // OnlyFans compte en dollars : brut = net ÷ 0,8, sans TVA (TTC = brut), converti en euros
-    const usdEur = await toEurRate('USD');
-    const onlyfans = await safe(
-      `SELECT to_char(d.date,'YYYY-MM-DD') d, d.model_id, m.name,
-              ROUND(d.net_cents / 0.8 * $5)::bigint v,
-              ROUND(d.net_cents / 0.8 * $5)::bigint ht, ROUND(d.net_cents * $5)::bigint net,
-              COALESCE((SELECT s.sales FROM of_daily s WHERE s.model_id = d.model_id AND s.date = d.date AND s.type = 'subscribes'), 0)::int subs
-       FROM of_daily d JOIN models m ON m.id = d.model_id
-       WHERE (m.agency_id = $1 OR m.agency_id IS NULL) AND d.type = 'total' AND d.date BETWEEN $2::date AND $3::date AND ($4::int[] IS NULL OR d.model_id = ANY($4::int[]))`,
-      [a, from, to, sc, usdEur]);
+    const { reveal, telegram, tgContacts, mym, onlyfans, usdEur } = await loadRows(a, from, to, sc);
 
     const connected = {
       reveal: (await safe(`SELECT 1 FROM reveal_api_state WHERE agency_id = $1 AND key_enc IS NOT NULL`, [a])).length > 0,

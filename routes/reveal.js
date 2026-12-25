@@ -107,8 +107,8 @@ router.get('/overview', wrap(async (req, res) => {
   const { from, to } = range(req);
   const a = req.agencyId, mid = modelOf(req), rs = await rvScope(req);
   const totals = (await pool.query(
-    `SELECT COALESCE(SUM(revenue_ttc),0)::bigint ttc, COALESCE(SUM(revenue_ht),0)::bigint ht, COALESCE(SUM(agency_revenue),0)::bigint agency,
-            COALESCE(SUM(model_revenue),0)::bigint model, COALESCE(SUM(new_subscribers),0)::int new_subs, COALESCE(SUM(unsubscribes),0)::int unsubs,
+    `SELECT COALESCE(SUM(revenue_ttc),0)::bigint ttc, COALESCE(SUM(revenue_ht),0)::bigint ht, COALESCE(SUM(agency_revenue + model_revenue),0)::bigint net,
+            COALESCE(SUM(new_subscribers),0)::int new_subs, COALESCE(SUM(unsubscribes),0)::int unsubs,
             COALESCE(SUM(ppv_purchased),0)::int ppv_purchased, COALESCE(SUM(ppv_sent),0)::int ppv_sent, COALESCE(SUM(tips_count),0)::int tips,
             COALESCE(SUM(subscriptions_net),0)::bigint subs_net, COALESCE(SUM(renewals_net),0)::bigint renewals_net, COALESCE(SUM(ppv_net),0)::bigint ppv_net,
             COALESCE(SUM(tips_net),0)::bigint tips_net, COALESCE(SUM(payment_links_net),0)::bigint links_net, COALESCE(SUM(boudoir_net),0)::bigint boudoir_net,
@@ -116,12 +116,12 @@ router.get('/overview', wrap(async (req, res) => {
             COALESCE(SUM(messages_sent),0)::int messages_sent, COALESCE(SUM(messages_received),0)::int messages_received
      FROM reveal_stats_daily WHERE agency_id = $1 AND date BETWEEN $2 AND $3 AND ($4::text IS NULL OR reveal_model_id = $4) AND ($5::text[] IS NULL OR reveal_model_id = ANY($5::text[]))`, [a, from, to, mid, rs])).rows[0];
   const daily = (await pool.query(
-    `SELECT to_char(date,'YYYY-MM-DD') d, SUM(revenue_ttc)::bigint ttc, SUM(revenue_ht)::bigint ht, SUM(agency_revenue)::bigint agency, SUM(agency_revenue + model_revenue)::bigint net,
+    `SELECT to_char(date,'YYYY-MM-DD') d, SUM(revenue_ttc)::bigint ttc, SUM(revenue_ht)::bigint ht, SUM(agency_revenue + model_revenue)::bigint net,
             SUM(new_subscribers)::int new_subs
      FROM reveal_stats_daily WHERE agency_id = $1 AND date BETWEEN $2 AND $3 AND ($4::text IS NULL OR reveal_model_id = $4) AND ($5::text[] IS NULL OR reveal_model_id = ANY($5::text[])) GROUP BY date ORDER BY date`, [a, from, to, mid, rs])).rows;
   const models = (await pool.query(
     `SELECT rm.reveal_model_id, rm.display_name, rm.user_name, rm.avatar_url, rm.subscribers_count, rm.subscription_price, rm.crm_model_id, m.name crm_name,
-            COALESCE(SUM(s.revenue_ttc),0)::bigint ttc, COALESCE(SUM(s.agency_revenue),0)::bigint agency, COALESCE(SUM(s.agency_revenue + s.model_revenue),0)::bigint net,
+            COALESCE(SUM(s.revenue_ttc),0)::bigint ttc, COALESCE(SUM(s.agency_revenue + s.model_revenue),0)::bigint net,
             COALESCE(SUM(s.new_subscribers),0)::int new_subs, COALESCE(SUM(s.unsubscribes),0)::int unsubs,
             COALESCE(SUM(s.ppv_purchased),0)::int ppv_purchased, COALESCE(SUM(s.ppv_sent),0)::int ppv_sent, COALESCE(SUM(s.tips_count),0)::int tips
      FROM reveal_models rm LEFT JOIN models m ON m.id = rm.crm_model_id
@@ -191,7 +191,7 @@ router.get('/chatters', wrap(async (req, res) => {
   const rows = (await pool.query(
     `SELECT rc.chatter_id, rc.first_name, rc.last_name, rc.email, rc.role, rc.is_bot, rc.is_external, rc.removed_at, rc.crm_user_id, u.display_name crm_name,
             COALESCE(SUM(d.sales_count),0)::int sales, COALESCE(SUM(d.revenue_ttc),0)::bigint ttc, COALESCE(SUM(d.revenue_ht),0)::bigint ht,
-            COALESCE(SUM(d.agency_revenue),0)::bigint agency, COALESCE(SUM(d.net_revenue),0)::bigint net,
+            COALESCE(SUM(d.net_revenue),0)::bigint net,
             COALESCE(SUM(d.ppv_purchased),0)::int ppv_purchased, COALESCE(SUM(d.ppv_net),0)::bigint ppv_net,
             COALESCE(SUM(d.tips_count),0)::int tips, COALESCE(SUM(d.tips_net),0)::bigint tips_net,
             COALESCE(SUM(d.messages_sent),0)::int messages_sent, COALESCE(SUM(d.ppv_sent),0)::int ppv_sent

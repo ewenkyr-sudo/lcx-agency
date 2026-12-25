@@ -2957,25 +2957,27 @@ app.get('/api/model-cockpit/:id', authMiddleware, async (req, res) => {
 });
 
 // ============ PAYMENTS ============
-app.get('/api/payments', authMiddleware, adminOnly, async (req, res) => {
+// les paiements sont réservés au compte principal (chacun voit ses propres chiffres dans Finances)
+const financeOwner = (req, res, next) => require('./services/finance/access').isOwner(req).then(ok => ok ? next() : res.status(403).json({ error: 'Réservé au compte principal' })).catch(next);
+app.get('/api/payments', authMiddleware, adminOnly, financeOwner, async (req, res) => {
   const { rows } = await pool.query('SELECT p.*, m.name as model_name FROM payments p JOIN models m ON p.model_id = m.id WHERE (p.agency_id = $1 OR p.agency_id IS NULL) AND ($2::int[] IS NULL OR m.id = ANY($2::int[])) ORDER BY p.month DESC, m.name', [req.agencyId, req.modelScope || null]);
   res.json(rows);
 });
 
-app.post('/api/payments', authMiddleware, adminOnly, async (req, res) => {
+app.post('/api/payments', authMiddleware, adminOnly, financeOwner, async (req, res) => {
   const { model_id, month, amount, status, notes } = req.body;
   const { rows } = await pool.query('INSERT INTO payments (model_id, month, amount, status, notes, agency_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *', [model_id, month, amount || 0, status || 'pending', notes, req.agencyId]);
   try { await notifyAdmins(req.agencyId, 'payment_added', 'Nouveau paiement', '$' + (amount || 0) + ' — ' + month, '/finance', null, req.user.id); } catch(e) {}
   res.json(rows[0]);
 });
 
-app.put('/api/payments/:id', authMiddleware, adminOnly, async (req, res) => {
+app.put('/api/payments/:id', authMiddleware, adminOnly, financeOwner, async (req, res) => {
   const { amount, status, notes } = req.body;
   await pool.query('UPDATE payments SET amount = COALESCE($1, amount), status = COALESCE($2, status), notes = COALESCE($3, notes) WHERE id = $4 AND agency_id = $5', [amount, status, notes, req.params.id, req.agencyId]);
   res.json({ ok: true });
 });
 
-app.delete('/api/payments/:id', authMiddleware, adminOnly, async (req, res) => {
+app.delete('/api/payments/:id', authMiddleware, adminOnly, financeOwner, async (req, res) => {
   await pool.query('DELETE FROM payments WHERE id = $1 AND agency_id = $2', [req.params.id, req.agencyId]);
   res.json({ ok: true });
 });
@@ -2997,199 +2999,8 @@ async function finScope(req) {
   };
 }
 
-// L'agence a-t-elle les chiffres officiels Reveal ? (dans ce cas Finances les utilise, en € nets)
-async function revealFinance(agencyId) {
-  try {
-    const { rows } = await pool.query(
-      `SELECT to_char(MIN(s.date),'YYYY-MM-DD') AS first_day FROM reveal_stats_daily s JOIN reveal_api_state st ON st.agency_id = s.agency_id
-       WHERE s.agency_id = $1 AND st.key_enc IS NOT NULL`, [agencyId]);
-    return rows[0]?.first_day ? { firstDay: rows[0].first_day, today: require('./services/reveal-api/sync').parisDate(0) } : null;
-  } catch (e) { return null; }
-}
-const RV_NET = '(s.agency_revenue + s.model_revenue)';
-
-// Finance summary — KPIs for current month vs previous
-app.get('/api/finance/summary', authMiddleware, adminOnly, async (req, res) => {
-  try {
-    const aid = req.agencyId;
-    const sc = await finScope(req);
-    const rv = await revealFinance(aid);
-    if (rv) {
-      const curMonth = rv.today.slice(0, 7);
-      const p = new Date(Date.UTC(+curMonth.slice(0, 4), +curMonth.slice(5, 7) - 2, 1));
-      const prevMonth = p.toISOString().slice(0, 7);
-      const { rows } = await pool.query(
-        `SELECT to_char(s.date,'YYYY-MM') AS m, SUM(${RV_NET})/100.0 AS revenue, SUM(s.ppv_net)/100.0 AS ppv, SUM(s.tips_net)/100.0 AS tips
-         FROM reveal_stats_daily s WHERE s.agency_id = $1 AND ${sc.rv} AND to_char(s.date,'YYYY-MM') IN ($2, $3) GROUP BY m`, [aid, curMonth, prevMonth]);
-      const c = rows.find(r => r.m === curMonth) || {}, pr = rows.find(r => r.m === prevMonth) || {};
-      // mois précédent comparé à la même date pour ne pas comparer un mois entamé à un mois complet
-      const day = +rv.today.slice(8, 10);
-      const { rows: prevSame } = await pool.query(
-        `SELECT SUM(${RV_NET})/100.0 AS revenue FROM reveal_stats_daily s WHERE s.agency_id = $1 AND ${sc.rv} AND to_char(s.date,'YYYY-MM') = $2 AND EXTRACT(DAY FROM s.date) <= $3`,
-        [aid, prevMonth, day]);
-      const [objective, dueCount] = await Promise.all([
-        pool.query(`SELECT COALESCE(SUM(target), 0) as target, COALESCE(SUM(current), 0) as current FROM model_revenue_objectives WHERE month = $1 AND (agency_id = $2 OR agency_id IS NULL) AND ${sc.model('model_id')}`, [curMonth, aid]),
-        pool.query(`SELECT COUNT(*) as count, COALESCE(SUM(amount), 0) as total FROM payments WHERE status = 'pending' AND month = $1 AND (agency_id = $2 OR agency_id IS NULL) AND ${sc.model('model_id')}`, [curMonth, aid]),
-      ]);
-      const cur = Number(c.revenue || 0), prevSameVal = Number(prevSame[0]?.revenue || 0);
-      const variation = prevSameVal > 0 ? ((cur - prevSameVal) / prevSameVal * 100) : (cur > 0 ? 100 : 0);
-      return res.json({
-        source: 'reveal', currency: '€',
-        currentMonth: { revenue: cur, ppv: Number(c.ppv || 0), tips: Number(c.tips || 0), month: curMonth },
-        previousMonth: { revenue: Number(pr.revenue || 0), month: prevMonth, complete: rv.firstDay <= prevMonth + '-01' },
-        variation: Math.round(variation * 10) / 10,
-        objective: { target: parseFloat(objective.rows[0].target), current: parseFloat(objective.rows[0].current) },
-        due: { count: parseInt(dueCount.rows[0].count), total: parseFloat(dueCount.rows[0].total) }
-      });
-    }
-    const now = new Date();
-    const curMonth = now.toISOString().slice(0, 7);
-    const prevDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    const prevMonth = prevDate.toISOString().slice(0, 7);
-    const monthStart = curMonth + '-01';
-    const prevMonthStart = prevMonth + '-01';
-
-    const [curRev, prevRev, objective, dueCount] = await Promise.all([
-      pool.query(`SELECT COALESCE(SUM(ppv_total + tips_total), 0) as revenue,
-        COALESCE(SUM(ppv_total), 0) as ppv, COALESCE(SUM(tips_total), 0) as tips
-        FROM chatter_shifts WHERE date >= $1 AND (agency_id = $2 OR agency_id IS NULL) AND ${sc.shifts}`, [monthStart, aid]),
-      pool.query(`SELECT COALESCE(SUM(ppv_total + tips_total), 0) as revenue
-        FROM chatter_shifts WHERE date >= $1 AND date < $2 AND (agency_id = $3 OR agency_id IS NULL) AND ${sc.shifts}`, [prevMonthStart, monthStart, aid]),
-      pool.query(`SELECT COALESCE(SUM(target), 0) as target, COALESCE(SUM(current), 0) as current
-        FROM model_revenue_objectives WHERE month = $1 AND (agency_id = $2 OR agency_id IS NULL) AND ${sc.model('model_id')}`, [curMonth, aid]),
-      pool.query(`SELECT COUNT(*) as count, COALESCE(SUM(amount), 0) as total
-        FROM payments WHERE status = 'pending' AND month = $1 AND (agency_id = $2 OR agency_id IS NULL) AND ${sc.model('model_id')}`, [curMonth, aid])
-    ]);
-
-    const cur = parseFloat(curRev.rows[0].revenue);
-    const prev = parseFloat(prevRev.rows[0].revenue);
-    const variation = prev > 0 ? ((cur - prev) / prev * 100) : (cur > 0 ? 100 : 0);
-
-    res.json({
-      currentMonth: { revenue: cur, ppv: parseFloat(curRev.rows[0].ppv), tips: parseFloat(curRev.rows[0].tips), month: curMonth },
-      previousMonth: { revenue: prev, month: prevMonth },
-      variation: Math.round(variation * 10) / 10,
-      objective: { target: parseFloat(objective.rows[0].target), current: parseFloat(objective.rows[0].current) },
-      due: { count: parseInt(dueCount.rows[0].count), total: parseFloat(dueCount.rows[0].total) }
-    });
-  } catch(e) { res.status(500).json({ error: e.message }); }
-});
-
-// Finance monthly — 12 months revenue stacked by model
-app.get('/api/finance/monthly', authMiddleware, adminOnly, async (req, res) => {
-  try {
-    const aid = req.agencyId;
-    const sc = await finScope(req);
-    const rv = await revealFinance(aid);
-    if (rv) {
-      // mois couverts par Reveal : chiffres officiels ; mois plus anciens : shifts saisis à la main
-      const firstMonth = rv.firstDay.slice(0, 7);
-      const { rows: rvRows } = await pool.query(
-        `SELECT to_char(s.date,'YYYY-MM') AS month, COALESCE(m.name, rm.display_name) AS model_name,
-                SUM(${RV_NET})/100.0 AS revenue, SUM(s.ppv_net)/100.0 AS ppv, SUM(s.tips_net)/100.0 AS tips
-         FROM reveal_stats_daily s JOIN reveal_models rm ON rm.reveal_model_id = s.reveal_model_id LEFT JOIN models m ON m.id = rm.crm_model_id
-         WHERE s.agency_id = $1 AND ${sc.rv} AND s.date > $2::date - 366
-         GROUP BY 1, 2 HAVING SUM(${RV_NET}) > 0 ORDER BY 1`, [aid, rv.today]);
-      const { rows: old } = await pool.query(`
-        SELECT TO_CHAR(date::date, 'YYYY-MM') as month, model_name, SUM(ppv_total + tips_total) as revenue, SUM(ppv_total) as ppv, SUM(tips_total) as tips
-        FROM chatter_shifts WHERE date >= (CURRENT_DATE - INTERVAL '12 months')::date::text AND TO_CHAR(date::date, 'YYYY-MM') < $2
-          AND reveal_key IS NULL AND (agency_id = $1 OR agency_id IS NULL) AND ${sc.shifts}
-        GROUP BY month, model_name`, [aid, firstMonth]);
-      return res.json(old.concat(rvRows).sort((a, b) => a.month.localeCompare(b.month)));
-    }
-    const result = await pool.query(`
-      SELECT TO_CHAR(date::date, 'YYYY-MM') as month, model_name,
-        SUM(ppv_total + tips_total) as revenue, SUM(ppv_total) as ppv, SUM(tips_total) as tips
-      FROM chatter_shifts
-      WHERE date >= (CURRENT_DATE - INTERVAL '12 months')::date::text
-        AND (agency_id = $1 OR agency_id IS NULL) AND ${sc.shifts}
-      GROUP BY month, model_name ORDER BY month ASC
-    `, [aid]);
-    res.json(result.rows);
-  } catch(e) { res.status(500).json({ error: e.message }); }
-});
-
-// Finance breakdown — by model and by source for current month
-app.get('/api/finance/breakdown', authMiddleware, adminOnly, async (req, res) => {
-  try {
-    const aid = req.agencyId;
-    const sc = await finScope(req);
-    const rv = await revealFinance(aid);
-    if (rv) {
-      const month = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : rv.today.slice(0, 7);
-      const { rows: byModel } = await pool.query(
-        `SELECT COALESCE(m.name, rm.display_name) AS model_name, SUM(${RV_NET})/100.0 AS revenue, SUM(s.ppv_net)/100.0 AS ppv, SUM(s.tips_net)/100.0 AS tips
-         FROM reveal_stats_daily s JOIN reveal_models rm ON rm.reveal_model_id = s.reveal_model_id LEFT JOIN models m ON m.id = rm.crm_model_id
-         WHERE s.agency_id = $1 AND ${sc.rv} AND to_char(s.date,'YYYY-MM') = $2 GROUP BY 1 HAVING SUM(${RV_NET}) > 0 ORDER BY revenue DESC`, [aid, month]);
-      const { rows: src } = await pool.query(
-        `SELECT COALESCE(SUM(ppv_net),0)/100.0 AS ppv, COALESCE(SUM(tips_net),0)/100.0 AS tips,
-                COALESCE(SUM(subscriptions_net + renewals_net),0)/100.0 AS subs,
-                COALESCE(SUM(payment_links_net + boudoir_net + paid_messages_net + other_net),0)/100.0 AS other
-         FROM reveal_stats_daily s WHERE s.agency_id = $1 AND ${sc.rv} AND to_char(s.date,'YYYY-MM') = $2`, [aid, month]);
-      return res.json({ source: 'reveal', byModel, bySource: src[0] });
-    }
-    const month = req.query.month || new Date().toISOString().slice(0, 7);
-    const monthStart = month + '-01';
-    const nextMonth = new Date(parseInt(month.slice(0,4)), parseInt(month.slice(5,7)), 1).toISOString().slice(0,10);
-
-    const [byModel, bySource] = await Promise.all([
-      pool.query(`SELECT model_name, SUM(ppv_total + tips_total) as revenue, SUM(ppv_total) as ppv, SUM(tips_total) as tips
-        FROM chatter_shifts WHERE date >= $1 AND date < $2 AND (agency_id = $3 OR agency_id IS NULL) AND ${sc.shifts}
-        GROUP BY model_name ORDER BY revenue DESC`, [monthStart, nextMonth, aid]),
-      pool.query(`SELECT COALESCE(SUM(ppv_total), 0) as ppv, COALESCE(SUM(tips_total), 0) as tips
-        FROM chatter_shifts WHERE date >= $1 AND date < $2 AND (agency_id = $3 OR agency_id IS NULL) AND ${sc.shifts}`, [monthStart, nextMonth, aid])
-    ]);
-
-    res.json({ byModel: byModel.rows, bySource: bySource.rows[0] });
-  } catch(e) { res.status(500).json({ error: e.message }); }
-});
-
-// Finance due — models with pending payments this month
-app.get('/api/finance/due', authMiddleware, adminOnly, async (req, res) => {
-  try {
-    const aid = req.agencyId;
-    const sc = await finScope(req);
-    const month = req.query.month || new Date().toISOString().slice(0, 7);
-
-    const result = await pool.query(`
-      SELECT p.id, p.model_id, m.name as model_name, p.amount, p.commission_rate, p.commission_amount, p.net_amount, p.notes, p.status
-      FROM payments p JOIN models m ON p.model_id = m.id
-      WHERE p.month = $1 AND p.status = 'pending' AND (p.agency_id = $2 OR p.agency_id IS NULL) AND ${sc.model('p.model_id')}
-      ORDER BY m.name
-    `, [month, aid]);
-    res.json(result.rows);
-  } catch(e) { res.status(500).json({ error: e.message }); }
-});
-
-// Finance commissions — agency earnings recap
-app.get('/api/finance/commissions', authMiddleware, adminOnly, async (req, res) => {
-  try {
-    const aid = req.agencyId;
-    const sc = await finScope(req);
-    const curMonth = new Date().toISOString().slice(0, 7);
-    const yearStart = new Date().getFullYear() + '-01-01';
-
-    const [monthly, yearly, byModel] = await Promise.all([
-      pool.query(`SELECT COALESCE(SUM(commission_amount), 0) as total
-        FROM payments WHERE month = $1 AND status = 'paid' AND (agency_id = $2 OR agency_id IS NULL) AND ${sc.model('model_id')}`, [curMonth, aid]),
-      pool.query(`SELECT COALESCE(SUM(commission_amount), 0) as total
-        FROM payments WHERE month >= $1 AND status = 'paid' AND (agency_id = $2 OR agency_id IS NULL) AND ${sc.model('model_id')}`, [curMonth.slice(0,4) + '-01', aid]),
-      pool.query(`SELECT m.name as model_name, COALESCE(SUM(p.commission_amount), 0) as commission, COALESCE(SUM(p.amount), 0) as revenue
-        FROM payments p JOIN models m ON p.model_id = m.id
-        WHERE p.month >= $1 AND p.status = 'paid' AND (p.agency_id = $2 OR p.agency_id IS NULL) AND ${sc.model('p.model_id')}
-        GROUP BY m.name ORDER BY commission DESC`, [curMonth.slice(0,4) + '-01', aid])
-    ]);
-
-    res.json({
-      monthlyCommission: parseFloat(monthly.rows[0].total),
-      yearlyCommission: parseFloat(yearly.rows[0].total),
-      byModel: byModel.rows
-    });
-  } catch(e) { res.status(500).json({ error: e.message }); }
-});
-
 // Export payments CSV
-app.get('/api/export/payments', authMiddleware, adminOnly, async (req, res) => {
+app.get('/api/export/payments', authMiddleware, adminOnly, financeOwner, async (req, res) => {
   try {
     const aid = req.agencyId;
     const result = await pool.query(`
@@ -5059,6 +4870,7 @@ app.use('/api/wysper', require('./routes/wysper'));
 app.use('/api/mym', require('./routes/mym'));
 app.use('/api/onlyfans', require('./routes/onlyfans'));
 app.use('/api/platforms', require('./routes/platforms'));
+app.use('/api/finances', require('./routes/finances'));
 app.use('/api/my-stats', require('./routes/my-stats'));
 app.use('/api/sfs', require('./routes/sfs'));
 app.use('/api/tiktok-accounts', require('./routes/tiktok-accounts'));
@@ -5093,6 +4905,8 @@ async function start() {
   await require('./db/sfs-schema').initSfsDB();
   await require('./db/tiktok-schema').initTiktokDB();
   await require('./db/content-schema').initContentDB();
+  await require('./db/finance-schema').initFinanceDB();
+  require('./services/finance/remind').start();
   if (process.env.REVEAL_API_SYNC !== 'false') require('./services/reveal-api/sync').start();
   if (process.env.WYSPER_SYNC !== 'false') require('./services/wysper/sync').start();
   if (process.env.MYM_SYNC !== 'false') require('./services/mym/sync').start();
