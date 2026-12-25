@@ -1,7 +1,7 @@
 // FINANCES — partage du net entre modèles, agence de chatting, associés et compte principal.
 // Le serveur n'envoie à chacun que ses propres chiffres. Réutilise rvEsc, rvEur, rvToast (reveal.js), PLAT (platforms.js).
 
-var fin = { tab: 'month', month: '', data: null, cfg: null, open: {} };
+var fin = { tab: 'month', preset: 'month', from: '', to: '', month: '', data: null, cfg: null, open: {} };
 var FIN_COL = { model: '#D61F8C', chatting: '#D97706', partner: '#0D9488', me: '#1449E6', costs: '#71717A', todo: '#DC2626' };
 var FIN_PLATS = ['reveal', 'telegram', 'mym', 'onlyfans'];
 
@@ -11,6 +11,29 @@ function finApi(method, url, body) {
 }
 function finMonthName(m, short) { var s = new Date(m + '-15T12:00:00').toLocaleDateString('fr-FR', short ? { month: 'short', year: '2-digit' } : { month: 'long', year: 'numeric' }); return s.charAt(0).toUpperCase() + s.slice(1); }
 function finDay(d) { var x = new Date(d + 'T12:00:00'); return (x.getDate() === 1 ? '1er' : x.getDate()) + ' ' + x.toLocaleDateString('fr-FR', { month: 'long' }); }
+var FIN_PRESETS = [['today', 'Aujourd\'hui'], ['yesterday', 'Hier'], ['week', 'Cette semaine'], ['7d', '7 jours'], ['30d', '30 jours'], ['month', 'Ce mois'], ['last', 'Mois dernier'], ['year', 'Cette année']];
+function finAddDays(d, n) { return new Date(Date.parse(d + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10); }
+function finRange(p, t) {
+  if (p === 'today') return [t, t];
+  if (p === 'yesterday') return [finAddDays(t, -1), finAddDays(t, -1)];
+  if (p === 'week') return [finAddDays(t, -((new Date(t + 'T12:00:00Z').getUTCDay() + 6) % 7)), t];   // depuis lundi
+  if (p === '7d') return [finAddDays(t, -6), t];
+  if (p === '30d') return [finAddDays(t, -29), t];
+  if (p === 'last') return [finShift(t.slice(0, 7), -1) + '-01', finAddDays(t.slice(0, 7) + '-01', -1)];
+  if (p === 'year') return [t.slice(0, 4) + '-01-01', t];
+  return [t.slice(0, 7) + '-01', t];
+}
+function finSetPreset(p) { fin.preset = p; renderFinance(); }
+function finSetDates() {
+  var f = document.getElementById('fin-from').value, t = document.getElementById('fin-to').value;
+  if (!f || !t) return;
+  fin.preset = 'custom'; fin.from = f; fin.to = t; renderFinance();
+}
+function finPeriod(r, short) {
+  if (r.month) return finMonthName(r.month);
+  var y = r.from.slice(0, 4) !== r.to.slice(0, 4), f = function(d, wy) { return finDay(d) + (wy ? ' ' + d.slice(0, 4) : ''); };
+  return r.from === r.to ? f(r.from, !short) : f(r.from, y) + ' → ' + f(r.to, !short || y);
+}
 function finShift(m, n) { return new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7) - 1 + n, 1)).toISOString().slice(0, 7); }
 function finPct(v, t) { return t ? (v / t * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 }) + ' %' : '–'; }
 function finDot(c) { return '<span class="fin-dot" style="background:' + c + '"></span>'; }
@@ -21,7 +44,17 @@ function renderFinance() {
   var c = document.getElementById('finance-content');
   if (!c) return;
   if (!fin.data) c.innerHTML = '<div class="skeleton-card" style="height:220px"></div>';
-  return finApi('GET', '/' + (fin.month ? '?month=' + fin.month : '')).then(function(o) {
+  var q = [];
+  if (fin.month) q.push('month=' + fin.month);
+  if (fin.preset === 'month') q.push('whole=1');
+  else {
+    var today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+    var r = fin.preset === 'custom' ? [fin.from, fin.to] : finRange(fin.preset, today);
+    q.push('from=' + r[0], 'to=' + r[1]);
+  }
+  var seq = fin.seq = (fin.seq || 0) + 1;
+  return finApi('GET', '/' + (q.length ? '?' + q.join('&') : '')).then(function(o) {
+    if (seq !== fin.seq) return;   // une période plus récente a été demandée
     fin.data = o; fin.month = o.month;
     if (!o.owner && fin.tab === 'settings') fin.tab = 'month';
     finRender();
@@ -34,10 +67,13 @@ function finRender() {
   var c = document.getElementById('finance-content'), o = fin.data;
   var sub = document.getElementById('finance-sub');
   if (sub) sub.textContent = o.owner ? 'Qui touche quoi, après la commission des plateformes' : 'Tes modèles et ta part, après la commission des plateformes';
-  var tabs = [['month', 'Mois'], ['invoices', 'Factures chatting']].concat(o.owner ? [['settings', 'Réglages']] : []);
+  var tabs = [['month', 'Vue d\'ensemble'], ['invoices', 'Factures chatting']].concat(o.owner ? [['settings', 'Réglages']] : []);
   c.innerHTML = '<div class="fin-head"><div class="plat-seg">' + tabs.map(function(t) { return '<button class="' + (fin.tab === t[0] ? 'on' : '') + '" onclick="finSetTab(\'' + t[0] + '\')">' + t[1] + '</button>'; }).join('') + '</div>'
-    + (fin.tab === 'settings' ? '' : '<div class="fin-month"><button class="btn btn-ghost" aria-label="Mois précédent" onclick="finGoMonth(-1)"' + (o.month <= o.first_month ? ' disabled' : '') + '>‹</button><strong>' + finMonthName(o.month) + '</strong>'
-      + '<button class="btn btn-ghost" aria-label="Mois suivant" onclick="finGoMonth(1)"' + (o.month >= o.current ? ' disabled' : '') + '>›</button></div>') + '</div><div id="fin-body"></div>';
+    + (fin.tab !== 'invoices' ? '' : '<div class="fin-month"><button class="btn btn-ghost" aria-label="Mois précédent" onclick="finGoMonth(-1)"' + (o.month <= o.first_month ? ' disabled' : '') + '>‹</button><strong>' + finMonthName(o.month) + '</strong>'
+      + '<button class="btn btn-ghost" aria-label="Mois suivant" onclick="finGoMonth(1)"' + (o.month >= o.current ? ' disabled' : '') + '>›</button></div>') + '</div>'
+    + (fin.tab === 'month' ? '<div class="plat-periods" style="margin-bottom:16px">' + FIN_PRESETS.map(function(x) { return '<button class="filter-chip' + (fin.preset === x[0] ? ' active' : '') + '" onclick="finSetPreset(\'' + x[0] + '\')">' + x[1] + '</button>'; }).join('')
+      + '<span class="plat-dates' + (fin.preset === 'custom' ? ' on' : '') + '"><input type="date" id="fin-from" aria-label="Du" value="' + o.range.from + '" max="' + o.today + '" onchange="finSetDates()"><span>→</span><input type="date" id="fin-to" aria-label="Au" value="' + o.range.to + '" max="' + o.today + '" onchange="finSetDates()"></span></div>' : '')
+    + '<div id="fin-body"></div>';
   var b = document.getElementById('fin-body');
   ({ month: finMonth, invoices: finInvoices, settings: finSettings }[fin.tab] || finMonth)(b);
 }
@@ -45,8 +81,11 @@ function finRender() {
 // ---------- mois ----------
 function finDiff(cur, prev, o) {
   if (!prev) return '';
+  var r = o.range, one = r.from === r.to, p = r.month ? finMonthName(r.prev.from.slice(0, 7)).toLowerCase().split(' ')[0] + (r.month === o.current ? ' au même jour' : '')
+    : one ? finDay(r.prev.from) : finPeriod(r.prev, true);
+  if (one && r.to === o.today) return 'Hier, journée entière : ' + rvEur(prev);
   var d = (cur - prev) / Math.abs(prev) * 100;
-  return '<span style="color:' + (d >= 0 ? 'var(--accent-green)' : 'var(--accent-red)') + ';font-weight:600">' + (d >= 0 ? '+' : '') + d.toLocaleString('fr-FR', { maximumFractionDigits: 0 }) + ' %</span> vs ' + finMonthName(o.prev_month).toLowerCase().split(' ')[0] + (o.month === o.current ? ' au même jour' : '');
+  return '<span style="color:' + (d >= 0 ? 'var(--accent-green)' : 'var(--accent-red)') + ';font-weight:600">' + (d >= 0 ? '+' : '') + d.toLocaleString('fr-FR', { maximumFractionDigits: 0 }) + ' %</span> vs ' + p;
 }
 function finWarnings(o) {
   var w = [];
@@ -54,15 +93,15 @@ function finWarnings(o) {
   if (o.owner) {
     if (o.total.todo > 0) w.push('<strong>' + rvEur(o.total.todo) + '</strong> pas encore partagés : il manque un pourcentage pour ' + o.models.filter(function(m) { return m.todo > 0; }).map(function(m) { return rvEsc(m.name); }).join(', ') + '. <a href="#" onclick="finSetTab(\'settings\');return false">Compléter</a>');
     o.models.forEach(function(m) {
-      if (m.reveal_gap) w.push('Reveal verse <strong>' + String(m.reveal_gap.real).replace('.', ',') + ' %</strong> à ' + rvEsc(m.name) + ' au lieu de ' + String(m.reveal_gap.want).replace('.', ',') + ' % : ' + rvEur(Math.abs(m.reveal_gap.cents)) + (m.reveal_gap.cents > 0 ? ' de trop' : ' en moins') + ' sur le mois. À corriger chez Reveal ou dans les Réglages.');
+      if (m.reveal_gap) w.push('Reveal verse <strong>' + String(m.reveal_gap.real).replace('.', ',') + ' %</strong> à ' + rvEsc(m.name) + ' au lieu de ' + String(m.reveal_gap.want).replace('.', ',') + ' % : ' + rvEur(Math.abs(m.reveal_gap.cents)) + (m.reveal_gap.cents > 0 ? ' de trop' : ' en moins') + ' sur la période. À corriger chez Reveal ou dans les Réglages.');
     });
   }
   return w.length ? '<div class="fin-warn">' + w.map(function(x) { return '<div>' + x + '</div>'; }).join('') + '</div>' : '';
 }
 function finMonth(b) {
   var o = fin.data, t = o.total;
-  if (o.owner && !o.models.length) { b.innerHTML = finWarnings(o) + '<div class="panel" style="padding:28px;text-align:center;color:var(--text-tertiary)">Aucune vente ce mois-ci.</div>'; return; }
-  if (!o.owner && !o.models.length) { b.innerHTML = '<div class="panel" style="padding:28px;text-align:center;color:var(--text-tertiary)">Rien pour toi sur ce mois.</div>'; return; }
+  if (o.owner && !o.models.length) { b.innerHTML = finWarnings(o) + '<div class="panel" style="padding:28px;text-align:center;color:var(--text-tertiary)">Aucune vente sur cette période.</div>'; return; }
+  if (!o.owner && !o.models.length) { b.innerHTML = '<div class="panel" style="padding:28px;text-align:center;color:var(--text-tertiary)">Rien pour toi sur cette période.</div>'; return; }
   var chat = rvEsc(o.chatting_name || 'Chatting');
   var parts = o.owner
     ? [['me', 'Toi', t.left]].concat(o.partners.map(function(p) { return ['partner', rvEsc(p.name), p.amount]; }), [['model', 'Modèles', t.model], ['chatting', chat, t.chatting], ['costs', 'Frais', t.costs], ['todo', 'À compléter', t.todo]])
@@ -72,12 +111,12 @@ function finMonth(b) {
   var mineVal = o.owner ? t.left : t.partner, minePrev = o.owner ? o.prev.left : o.prev.partner;
 
   b.innerHTML = finWarnings(o)
-    + '<div class="fin-top"><div class="panel fin-hero"><div class="fin-label">Ce qu\'il te reste</div><div class="fin-big">' + rvEur(mineVal) + '</div><div class="fin-sub">' + finDiff(mineVal, minePrev, o) + '</div></div>'
+    + '<div class="fin-top"><div class="panel fin-hero"><div class="fin-label">Ce qu\'il te reste · ' + finPeriod(o.range) + '</div><div class="fin-big">' + rvEur(mineVal) + '</div><div class="fin-sub">' + finDiff(mineVal, minePrev, o) + '</div></div>'
     + '<div class="panel fin-hero"><div class="fin-label">Net après plateformes</div><div class="fin-big" style="color:var(--text-primary)">' + rvEur(t.net) + '</div><div class="fin-sub">CA hors TVA ' + rvEur(t.ca) + (o.prev.net ? ' · ' + finDiff(t.net, o.prev.net, o) : '') + '</div></div></div>'
-    + '<div class="panel fin-pad"><div class="fin-title">' + (o.owner ? 'Le partage du mois' : 'Le partage de tes modèles') + '</div><div class="fin-bar">' + parts.map(function(p) { return '<span style="flex:' + (p[2] / sum) + ' 0 0;background:' + FIN_COL[p[0]] + '" title="' + p[1] + ' : ' + rvEur(p[2]) + '"></span>'; }).join('') + '</div>'
+    + '<div class="panel fin-pad"><div class="fin-title">' + (o.owner ? 'Le partage' : 'Le partage de tes modèles') + '</div><div class="fin-bar">' + parts.map(function(p) { return '<span style="flex:' + (p[2] / sum) + ' 0 0;background:' + FIN_COL[p[0]] + '" title="' + p[1] + ' : ' + rvEur(p[2]) + '"></span>'; }).join('') + '</div>'
     + '<div class="fin-legend">' + parts.map(function(p) { return '<div>' + finDot(FIN_COL[p[0]]) + '<span>' + p[1] + '</span><strong>' + rvEur(p[2]) + '</strong><em>' + finPct(p[2], t.net) + '</em></div>'; }).join('') + '</div></div>'
     + finTable(o, chat)
-    + (o.owner ? finSettleList(o) : '')
+    + (o.owner && o.range.month ? finSettleList(o) : '')
     + '<div class="panel fin-pad"><div class="fin-title">Mois par mois</div><div style="position:relative;height:280px;margin-top:10px"><canvas id="fin-chart"></canvas></div></div>';
   finChart(o, chat);
 }
@@ -110,7 +149,7 @@ function finSettleList(o) {
       return { kind: 'partner', ref: p.user_id, name: p.name, amount: amt, rv: 0, note: 'modèles en commun', done: p.settled };
     })).filter(function(r) { return r.amount > 0; });
   if (!rows.length) return '';
-  return '<div class="panel fin-pad"><div class="fin-title">À régler pour ' + finMonthName(o.month).toLowerCase() + '</div><div class="fin-sub" style="margin-bottom:8px">Coche quand c\'est payé. Pour une modèle, le paiement s\'affiche aussi dans ses stats.</div>'
+  return '<div class="panel fin-pad"><div class="fin-title">À régler pour ' + finMonthName(o.range.month).toLowerCase() + '</div><div class="fin-sub" style="margin-bottom:8px">Coche quand c\'est payé. Pour une modèle, le paiement s\'affiche aussi dans ses stats.</div>'
     + rows.map(function(r) {
       var done = r.done != null;
       return '<label class="fin-settle"><input type="checkbox"' + (done ? ' checked' : '') + ' onchange="finSettle(\'' + r.kind + '\',' + r.ref + ',' + r.amount + ',this)"><span class="fin-grow"><strong>' + rvEsc(r.name) + '</strong><small>' + (r.note || (r.rv ? 'dont ' + rvEur(r.rv) + ' sur Reveal' : 'modèle')) + '</small></span>'
@@ -119,7 +158,7 @@ function finSettleList(o) {
 }
 function finSettle(kind, ref, amount, el) {
   el.disabled = true;
-  finApi('PUT', '/settle', { month: fin.month, kind: kind, ref: ref, amount: amount, done: el.checked }).then(function() { rvToast(el.checked ? 'Marqué comme réglé' : 'Remis à régler', 'success'); renderFinance(); })
+  finApi('PUT', '/settle', { month: fin.data.range.month, kind: kind, ref: ref, amount: amount, done: el.checked }).then(function() { rvToast(el.checked ? 'Marqué comme réglé' : 'Remis à régler', 'success'); renderFinance(); })
     .catch(function(e) { el.checked = !el.checked; el.disabled = false; rvToast(e.message, 'error'); });
 }
 
@@ -134,7 +173,7 @@ function finChart(o, chat) {
   var eur = function(v) { return v.toLocaleString('fr-FR', { maximumFractionDigits: 0 }) + ' €'; };
   new Chart(cv, { type: 'bar', data: { labels: ev.map(function(e) { return finMonthName(e.month, true); }), datasets: sets }, options: {
     noPeak: true, responsive: true, maintainAspectRatio: false,
-    onClick: function(e, els) { if (els.length) { fin.month = ev[els[0].index].month; renderFinance(); } },
+    onClick: function(e, els) { if (!els.length) return; var m = ev[els[0].index].month; if (m === o.current) return finSetPreset('month'); fin.preset = 'custom'; fin.from = m + '-01'; fin.to = finAddDays(finShift(m, 1) + '-01', -1); renderFinance(); },
     plugins: { legend: { display: sets.length > 1, position: 'bottom', labels: { usePointStyle: true, boxWidth: 8, boxHeight: 8, color: '#A1A1AA', generateLabels: function(ch) { return ch.data.datasets.map(function(d, i) { return { text: d.label, fillStyle: d.finColor, strokeStyle: d.finColor, fontColor: '#A1A1AA', pointStyle: 'circle', datasetIndex: i, hidden: !ch.isDatasetVisible(i) }; }); } } }, tooltip: { mode: 'index', callbacks: { label: function(c) { return ' ' + c.dataset.label + ' : ' + eur(c.parsed.y); } } } },
     scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, beginAtZero: true, ticks: { callback: eur } } } } });
 }

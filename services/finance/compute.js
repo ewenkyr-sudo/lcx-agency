@@ -57,6 +57,35 @@ function byModel(list) {
   return Object.values(m).sort((a, b) => b.net - a.net);
 }
 
+// période affichée : mois calendaire (complet ou en cours) ou dates libres, avec la période de comparaison
+const addDays = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+const daysBetween = (a, b) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / 86400000) + 1;
+function range(from, to, today) {
+  const m = from.slice(0, 7), days = daysBetween(from, to), end = monthEnd(m);
+  const full = from.slice(8) === '01' && (to === end || (to === today && to.slice(0, 7) === m && m === today.slice(0, 7) && days > 1));
+  if (full) {
+    const p = addMonth(m, -1), pe = monthEnd(p), same = p + to.slice(7);
+    return { from, to, days, month: m, prev: { from: p + '-01', to: to === end || same > pe ? pe : same } };
+  }
+  if (from.slice(5) === '01-01' && days > 31) return { from, to, days, month: null, prev: { from: (from.slice(0, 4) - 1) + '-01-01', to: addDays((to.slice(0, 4) - 1) + to.slice(4, 7) + '-01', +to.slice(8) - 1) } };
+  const shift = days === 1 ? 1 : days <= 7 ? 7 : days;   // une semaine entamée se compare aux mêmes jours de la semaine d'avant
+  return { from, to, days, month: null, prev: { from: addDays(from, -shift), to: addDays(to, -shift) } };
+}
+
+// frais sur une période : au prorata des jours, sauf les mois complets et le mois en cours quand la période part d'un 1er du mois
+function costsRange(costs, from, to, today, wholeMonth, netOf) {
+  const out = {};
+  for (let m = from.slice(0, 7); m <= to.slice(0, 7); m = addMonth(m, 1)) {
+    const s = from > m + '-01' ? from : m + '-01', end = monthEnd(m), e = to < end ? to : end;
+    const whole = s === m + '-01' && (e === end || (e === today && (wholeMonth || (from < s && from.slice(8) === '01'))));
+    const part = whole ? 1 : daysBetween(s, e) / +end.slice(8);
+    for (const c of costsOf(costs, m, 0)) (out[c.id] = out[c.id] || { ...c, amount: 0 }).amount += c.amount * part;
+    const net = netOf(m);
+    for (const c of costsOf(costs.map(x => ({ ...x, monthly_cents: 0 })), m, net)) out[c.id].amount += c.amount;
+  }
+  return Object.values(out);
+}
+
 // frais du compte principal pour un mois ; net = net de ses modèles
 function costsOf(costs, month, net) {
   return costs.filter(c => c.from_month <= month && (!c.to_month || c.to_month >= month))
@@ -81,4 +110,4 @@ function invoice(list, period, cfgs, sharedPayback) {
   return { ...period, expected: Math.round(inP.reduce((s, l) => s + l.chatting, 0)), owed, models };
 }
 
-module.exports = { PLATFORMS, KEYS, periods, addMonth, monthEnd, splitRow, lines, byModel, costsOf, invoice, zero, add };
+module.exports = { range, costsRange, addDays, daysBetween, PLATFORMS, KEYS, periods, addMonth, monthEnd, splitRow, lines, byModel, costsOf, invoice, zero, add };
