@@ -81,8 +81,8 @@ function ofOverview(b) {
     var bal = o.accounts.map(function(a) { return ofBalance(a.balances); }).filter(Boolean);
     var cur = bal.reduce(function(s, x) { return s + (x.current || 0); }, 0), pend = bal.reduce(function(s, x) { return s + (x.pending || 0); }, 0);
     b.innerHTML = '<div class="stats-grid" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">'
-      + rvStat('CA TTC', ofMoney(t.ttc), ofEur(t.ttc) + (o.vat_ratio != null ? ' · dont TVA ' + Math.round(o.vat_ratio * 100) + ' % payée par les fans' : ''))
-      + rvStat('CA brut', ofMoney(t.gross), 'Net (part de la modèle) : ' + ofMoney(t.net) + ' ' + ofEur(t.net))
+      + rvStat('CA brut', ofMoney(t.gross), ofEur(t.gross) + ' · avant les 20 % d\'OnlyFans')
+      + rvStat('CA net', ofMoney(t.net), ofEur(t.net) + ' · après les 20 %')
       + rvStat('Ventes', rvNum(t.sales), t.sales ? 'Panier moyen ' + ofMoney(Math.round(t.gross / t.sales)) : null)
       + rvStat('Abonnements payants', rvNum(t.new_paid_subs), t.subscribers ? rvNum(t.subscribers) + ' abonnés au total' : 'sur la période')
       + (bal.length ? rvStat('Solde', ofMoney(cur), ofMoney(pend) + ' en attente', 'var(--accent-green)') : '')
@@ -109,7 +109,7 @@ function ofOverview(b) {
       + '<div class="panel" style="padding:16px"><div style="font-weight:700;margin-bottom:8px">Meilleurs fans (31 jours)</div>' + (o.topFans.length ? o.topFans.map(function(f, i) {
         return '<div style="display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--border-subtle);font-size:13px"><div><b>' + (i + 1) + '.</b> ' + rvEsc(f.fan) + '<div style="font-size:11px;color:var(--text-tertiary)">' + rvEsc(f.model_name) + ' · ' + f.n + ' achat(s)</div></div><div style="font-weight:600">' + ofMoney(f.total) + '</div></div>';
       }).join('') : '<div style="color:var(--text-tertiary);font-size:13px">Rien pour l\'instant</div>') + '</div></div>'
-      + '<div style="font-size:12px;color:var(--text-tertiary);margin-top:10px">Le bot ouvre la page Statistiques d\'OnlyFans environ toutes les 6 h et lit ce qu\'elle affiche (30 derniers jours). L\'historique se construit au fil des relevés. Montants en ' + rvEsc(o.currency) + ' comme sur OnlyFans (≈ € au taux du jour : 1 ' + rvEsc(o.currency) + ' = ' + (o.eur_rate || 0).toFixed(3) + ' €). Brut = prix payé ; TTC = brut + TVA payée par les fans ; net = 80 % du brut, la part de la modèle.</div>';
+      + '<div style="font-size:12px;color:var(--text-tertiary);margin-top:10px">Le bot ouvre la page Statistiques d\'OnlyFans environ toutes les 6 h et lit ce qu\'elle affiche (30 derniers jours). L\'historique se construit au fil des relevés. Montants en ' + rvEsc(o.currency) + ' comme sur OnlyFans (≈ € au taux du jour : 1 ' + rvEsc(o.currency) + ' = ' + (o.eur_rate || 0).toFixed(3) + ' €). Brut = prix de vente, sans TVA ; net = 80 % du brut, après la commission d\'OnlyFans.</div>';
     var today = rvParis(0), canvas = document.getElementById('of-daily-chart'), sub = document.getElementById('of-daily-sub');
     ofApi('GET', '/daily-by-model?from=' + today.slice(0, 8) + '01&to=' + today + (ofs.model ? '&model=' + ofs.model : '')).then(function(d) {
       var mc = modelDailyChart(canvas, d.rows.map(function(r) { return { d: r.d, key: r.key, name: r.name, crmId: r.crm_model_id, v: Number(r.gross) / 100 }; }), today, { what: 'CA brut par modèle', unit: o.currency === 'USD' ? '$' : o.currency });

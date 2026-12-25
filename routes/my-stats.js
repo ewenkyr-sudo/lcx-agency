@@ -58,8 +58,8 @@ router.get('/summary', wrap(async (req, res) => {
   res.json({
     linked: true, models: req.myModels, from: s.from, to: s.to, days: s.days, today: s.today, yesterday: s.yesterday,
     // pas d'état de connexion de l'agence ni de taux de change : seulement ses chiffres
-    platforms: Object.fromEntries(Object.entries(s.platforms).map(([k, p]) => [k, { today: p.today, yesterday: p.yesterday, period: p.period, subs_period: p.subs_period, contacts_period: p.contacts_period, estimated: p.estimated }])),
-    total: s.total, daily: s.daily, mym_note: s.mym_note,
+    platforms: Object.fromEntries(Object.entries(s.platforms).map(([k, p]) => [k, { today: p.today, yesterday: p.yesterday, period: p.period, subs_period: p.subs_period, contacts_period: p.contacts_period }])),
+    total: s.total, daily: s.daily,
     reveal_share: share ? { model: Number(share.model), subs: share.subs, ppv: share.ppv, tips: share.tips } : null,
   });
 }));

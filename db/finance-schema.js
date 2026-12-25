@@ -1,0 +1,51 @@
+// Finances : partages par modèle, factures de chatting, frais et règlements
+const pool = require('./pool');
+
+async function initFinanceDB() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS finance_models (
+      model_id INTEGER PRIMARY KEY REFERENCES models(id) ON DELETE CASCADE,
+      agency_id INTEGER NOT NULL,
+      manager TEXT NOT NULL DEFAULT 'me',                 -- me | shared (moi + associé) | partner (associé solo)
+      partner_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      partner_pct NUMERIC(6,3),                           -- % du net, modèles communes
+      model_pct JSONB NOT NULL DEFAULT '{}',              -- { reveal, telegram, mym, onlyfans } en % du net
+      chatting_pct JSONB NOT NULL DEFAULT '{}',
+      updated_at TIMESTAMPTZ DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS finance_settings (
+      agency_id INTEGER PRIMARY KEY,
+      chatting_name TEXT,
+      shared_payback NUMERIC(5,2) NOT NULL DEFAULT 0,     -- part du chatting des modèles communes renvoyée par l'associé, en %
+      remind BOOLEAN NOT NULL DEFAULT true
+    );
+    CREATE TABLE IF NOT EXISTS finance_costs (
+      id SERIAL PRIMARY KEY,
+      agency_id INTEGER NOT NULL,
+      label TEXT NOT NULL,
+      monthly_cents INTEGER,
+      pct NUMERIC(6,3),                                   -- % du net des modèles du compte principal
+      from_month TEXT NOT NULL,
+      to_month TEXT
+    );
+    CREATE TABLE IF NOT EXISTS finance_invoices (
+      agency_id INTEGER NOT NULL,
+      period_start DATE NOT NULL,                         -- le 1er ou le 15
+      amount_cents INTEGER,                               -- montant de la facture reçue
+      paid_at TIMESTAMPTZ,
+      snapshot JSONB,                                     -- montants attendus, figés au paiement
+      partners_paid JSONB NOT NULL DEFAULT '{}',          -- { userId: date }
+      PRIMARY KEY (agency_id, period_start)
+    );
+    CREATE TABLE IF NOT EXISTS finance_settlements (
+      agency_id INTEGER NOT NULL,
+      month TEXT NOT NULL,
+      kind TEXT NOT NULL,                                 -- model | partner
+      ref INTEGER NOT NULL,
+      amount_cents INTEGER NOT NULL,
+      settled_at TIMESTAMPTZ DEFAULT NOW(),
+      PRIMARY KEY (agency_id, month, kind, ref)
+    );
+  `);
+}
+module.exports = { initFinanceDB };

@@ -55,9 +55,8 @@ function mystRevenue(b) {
     if (!o.linked) return mystNotLinked(b);
     var p = o.platforms, t = o.total;
     var keys = Object.keys(PLAT).filter(function(k) { return p[k] && (p[k].period.ttc > 0 || p[k].today.ttc > 0 || p[k].subs_period > 0 || p[k].contacts_period > 0); });
-    var est = function(k) { return k === 'mym' ? '≈ ' : ''; };
     var split = function(field) {
-      return keys.map(function(k) { return mystPlat(k) + ' ' + est(k) + rvEur(p[k][field].ttc); }).join(' · ');
+      return keys.map(function(k) { return mystPlat(k) + ' ' + rvEur(p[k][field].ttc); }).join(' · ');
     };
     var subs = ['reveal', 'onlyfans', 'mym'].filter(function(k) { return keys.indexOf(k) >= 0; }).map(function(k) { return PLAT[k].label + ' ' + rvNum(p[k].subs_period); }).join(' · ')
       + (keys.indexOf('telegram') >= 0 ? (keys.length > 1 ? ' · ' : '') + rvNum(p.telegram.contacts_period) + ' nouveaux contacts Telegram' : '');
@@ -71,8 +70,7 @@ function mystRevenue(b) {
       + (sh && (sh.model > 0 || p.reveal.period.ttc > 0) ? rvStat('Ta part sur Reveal', rvEur(sh.model), rvNum(sh.ppv) + ' PPV achetés · ' + rvNum(sh.tips) + ' pourboires', 'var(--accent-blue-light)') : '')
       + '</div>'
       + '<div class="panel" style="padding:16px;margin-top:14px"><div style="font-weight:600">CA par ' + platStep(o).name + '</div><div style="font-size:12px;color:var(--text-tertiary);margin:2px 0 8px">Par plateforme, ce que les fans ont payé (TTC)</div><div style="position:relative;height:240px"><canvas id="myst-chart"></canvas></div></div>'
-      + '<div style="font-size:11px;color:var(--text-tertiary);margin-top:8px">CA = ce que les fans ont payé, TVA comprise. Net = ce qui reste après la commission des plateformes.'
-      + (keys.indexOf('mym') >= 0 ? ' ≈ ' + rvEsc(o.mym_note) : '') + '</div>';
+      + '<div style="font-size:11px;color:var(--text-tertiary);margin-top:8px">CA = ce que les fans ont payé (la TVA n\'existe que sur Reveal). Net = ce qui reste après la commission des plateformes.</div>';
     mystChart(o, keys);
   }).catch(function(e) { mystErr(b, e); });
 }

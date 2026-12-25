@@ -130,7 +130,7 @@ function rvBars(daily) {
 
 function rvOverview(b) {
   rvApi('GET', '/overview' + rvQs()).then(function(o) {
-    var t = o.totals, net = Number(t.agency) + Number(t.model);
+    var t = o.totals, net = Number(t.net);
     var mix = [['Abonnements', t.subs_net], ['Renouvellements', t.renewals_net], ['PPV', t.ppv_net], ['Pourboires', t.tips_net], ['Liens de paiement', t.links_net], ['Boudoir', t.boudoir_net], ['Messages payants', t.paid_msg_net], ['Autre', t.other_net]]
       .filter(function(x) { return Number(x[1]) > 0; });
     var cm = rv.model ? (o.models[0] || rvCurModel()) : null;
@@ -141,7 +141,7 @@ function rvOverview(b) {
         + '<button class="btn btn-ghost" style="font-size:12px" onclick="rvSetModel(\'\')">← Toutes les modèles</button></div>' : '')
       + '<div class="stats-grid" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">'
       + rvStat('CA TTC', rvEur(t.ttc), 'HT : ' + rvEur(t.ht))
-      + rvStat('Part agence', rvEur(t.agency), 'Part modèles : ' + rvEur(t.model), 'var(--accent-green)')
+      + rvStat('CA net', rvEur(t.net), 'Après TVA et les 20 % de Reveal', 'var(--accent-green)')
       + rvStat('Nouveaux abonnés', rvNum(t.new_subs), rvNum(t.unsubs) + ' fins d\'abonnement')
       + rvStat('PPV vendus', rvNum(t.ppv_purchased), (t.ppv_sent ? rvNum(t.ppv_sent) + ' envoyés · ' + Math.round(t.ppv_purchased / t.ppv_sent * 100) + ' %' : rvEur(t.ppv_net) + ' net'))
       + rvStat('Pourboires', rvNum(t.tips), rvEur(t.tips_net) + ' net')
@@ -155,12 +155,12 @@ function rvOverview(b) {
             + '<div style="flex:1;height:8px;background:var(--bg-subtle);border-radius:4px"><div style="height:100%;width:' + pct + '%;background:var(--accent-blue);border-radius:4px"></div></div>'
             + '<div style="width:120px;text-align:right">' + rvEur(x[1]) + ' <span style="color:var(--text-muted)">' + pct + ' %</span></div></div>';
         }).join('') + '</div>' : '')
-      + (cm ? '' : '<div class="panel" style="padding:0;overflow:auto"><table class="table" style="width:100%"><thead><tr><th style="text-align:left">Modèle</th><th>CA TTC</th><th>Net</th><th>Agence</th><th>Nouv. abonnés</th><th>Abonnés</th><th title="CA TTC total ÷ abonnés gagnés, sur tout l\'historique">LTV</th><th>PPV vendus</th><th>Pourboires</th></tr></thead><tbody>'
+      + (cm ? '' : '<div class="panel" style="padding:0;overflow:auto"><table class="table" style="width:100%"><thead><tr><th style="text-align:left">Modèle</th><th>CA TTC</th><th>Net</th><th>Nouv. abonnés</th><th>Abonnés</th><th title="CA TTC total ÷ abonnés gagnés, sur tout l\'historique">LTV</th><th>PPV vendus</th><th>Pourboires</th></tr></thead><tbody>'
       + o.models.map(function(m) {
         var lv = (o.ltv && o.ltv.by_model[m.reveal_model_id]) || {};
         return '<tr style="cursor:pointer" title="Voir les stats de ' + rvEsc(m.display_name || m.user_name) + '" onclick="rvSetModel(\'' + m.reveal_model_id + '\')"><td style="text-align:left"><div style="display:flex;align-items:center;gap:8px">' + rvAvatar(m)
           + '<div><div style="font-weight:600">' + rvEsc(m.display_name || m.user_name) + '</div><div style="font-size:11px;color:var(--text-tertiary)">' + (m.crm_name ? 'CRM : ' + rvEsc(m.crm_name) : '<span style="color:var(--accent-yellow)">pas reliée au CRM</span>') + '</div></div></div></td>'
-          + '<td>' + rvEur(m.ttc) + '</td><td>' + rvEur(m.net) + '</td><td style="color:var(--accent-green)">' + rvEur(m.agency) + '</td><td>' + rvNum(m.new_subs) + '</td><td>' + rvNum(m.subscribers_count) + '</td><td style="font-weight:600" title="' + (lv.payer != null ? 'Fan payeur : ' + rvEur(lv.payer) : '') + '">' + (lv.ltv != null ? rvEur(lv.ltv) : '–') + '</td><td>' + rvNum(m.ppv_purchased) + '</td><td>' + rvNum(m.tips) + '</td></tr>';
+          + '<td>' + rvEur(m.ttc) + '</td><td>' + rvEur(m.net) + '</td><td>' + rvNum(m.new_subs) + '</td><td>' + rvNum(m.subscribers_count) + '</td><td style="font-weight:600" title="' + (lv.payer != null ? 'Fan payeur : ' + rvEur(lv.payer) : '') + '">' + (lv.ltv != null ? rvEur(lv.ltv) : '–') + '</td><td>' + rvNum(m.ppv_purchased) + '</td><td>' + rvNum(m.tips) + '</td></tr>';
       }).join('') + '</tbody></table><div style="font-size:12px;color:var(--text-tertiary);padding:10px 14px">Clique sur une modèle pour voir ses stats en détail.</div></div>');
     rvDailyCompare();
   }).catch(function(e) { b.innerHTML = '<div class="empty-state"><div class="empty-state-title">' + rvEsc(e.message) + '</div></div>'; });
@@ -196,17 +196,17 @@ function rvChatters(b) {
   rvApi('GET', '/chatters' + rvQs()).then(function(o) {
     var list = o.chatters.filter(function(c) { return !c.is_bot; });
     var opts = function(sel) { return '<option value="">— pas relié —</option>' + o.users.map(function(u) { return '<option value="' + u.id + '"' + (String(sel) === String(u.id) ? ' selected' : '') + '>' + rvEsc(u.display_name) + '</option>'; }).join(''); };
-    b.innerHTML = '<div style="font-size:13px;color:var(--text-tertiary);margin-bottom:10px">Ventes attribuées comme dans le classement Reveal. Le net (part agence + part modèle) est la base habituelle des commissions. '
+    b.innerHTML = '<div style="font-size:13px;color:var(--text-tertiary);margin-bottom:10px">Ventes attribuées comme dans le classement Reveal. Le net est le CA après TVA et commission Reveal. '
       + 'Les chatteurs reliés à un compte CRM n\'ont plus à saisir leurs PPV / pourboires : ils arrivent tout seuls dans leurs shifts.</div>'
-      + '<div class="panel" style="padding:0;overflow:auto"><table class="table" style="width:100%"><thead><tr><th style="text-align:left">Chatteur</th><th>Compte CRM</th><th>Net</th><th>CA HT</th><th>Agence</th><th>Ventes</th><th>PPV vendus / envoyés</th><th>Pourboires</th><th>Messages</th></tr></thead><tbody>'
+      + '<div class="panel" style="padding:0;overflow:auto"><table class="table" style="width:100%"><thead><tr><th style="text-align:left">Chatteur</th><th>Compte CRM</th><th>Net</th><th>CA HT</th><th>Ventes</th><th>PPV vendus / envoyés</th><th>Pourboires</th><th>Messages</th></tr></thead><tbody>'
       + list.map(function(c, i) {
         return '<tr' + (c.removed_at ? ' style="opacity:.5"' : '') + '><td style="text-align:left"><div style="font-weight:600">' + (i < 3 && Number(c.net) > 0 ? ['🥇', '🥈', '🥉'][i] + ' ' : '') + rvEsc((c.first_name || '') + ' ' + (c.last_name || '')) + '</div>'
           + '<div style="font-size:11px;color:var(--text-tertiary)">' + rvEsc(c.role || '') + (c.is_external ? ' · prestataire' : '') + (c.removed_at ? ' · retiré' : '') + '</div></td>'
           + '<td><select class="form-input" style="min-width:150px;padding:4px 8px;font-size:12px" onchange="rvMapChatter(\'' + c.chatter_id + '\', this.value)">' + opts(c.crm_user_id) + '</select></td>'
-          + '<td style="font-weight:600">' + rvEur(c.net) + '</td><td>' + rvEur(c.ht) + '</td><td style="color:var(--accent-green)">' + rvEur(c.agency) + '</td><td>' + rvNum(c.sales) + '</td>'
+          + '<td style="font-weight:600">' + rvEur(c.net) + '</td><td>' + rvEur(c.ht) + '</td><td>' + rvNum(c.sales) + '</td>'
           + '<td>' + rvNum(c.ppv_purchased) + ' / ' + rvNum(c.ppv_sent) + '</td><td>' + rvNum(c.tips) + '</td><td>' + rvNum(c.messages_sent) + '</td></tr>';
       }).join('')
-      + '<tr style="color:var(--text-tertiary)"><td style="text-align:left">Ventes sans chatteur<div style="font-size:11px">abonnements, renouvellements, Mass DM…</div></td><td></td><td>' + rvEur(o.nobody.net) + '</td><td colspan="6"></td></tr>'
+      + '<tr style="color:var(--text-tertiary)"><td style="text-align:left">Ventes sans chatteur<div style="font-size:11px">abonnements, renouvellements, Mass DM…</div></td><td></td><td>' + rvEur(o.nobody.net) + '</td><td colspan="5"></td></tr>'
       + '</tbody></table></div>';
   }).catch(function(e) { b.innerHTML = '<div class="empty-state"><div class="empty-state-title">' + rvEsc(e.message) + '</div></div>'; });
 }
@@ -348,11 +348,11 @@ function rvDashWidget() {
       s.sales_enabled === false ? Promise.resolve({ sales: [] }) : rvApi('GET', '/sales?limit=6'),
     ]).then(function(r) {
       var daily = r[0].daily, models = r[0].models;
-      var day = function(d) { return daily.find(function(x) { return x.d === d; }) || { net: 0, ttc: 0, agency: 0, new_subs: 0 }; };
+      var day = function(d) { return daily.find(function(x) { return x.d === d; }) || { net: 0, ttc: 0, new_subs: 0 }; };
       var td = day(today), yd = day(yest);
       var m = daily.filter(function(x) { return x.d >= month; }).reduce(function(a, x) {
-        a.net += Number(x.net); a.agency += Number(x.agency); a.ttc += Number(x.ttc); a.subs += Number(x.new_subs); return a;
-      }, { net: 0, agency: 0, ttc: 0, subs: 0 });
+        a.net += Number(x.net); a.ttc += Number(x.ttc); a.subs += Number(x.new_subs); return a;
+      }, { net: 0, ttc: 0, subs: 0 });
       // le CA par modèle couvre hier + le mois : on garde le mois seulement si hier est dans le mois
       var modelsMonth = yest < month ? null : models;
       var chatters = r[1].chatters.filter(function(c) { return !c.is_bot && Number(c.ttc) > 0; }).sort(function(a, b) { return Number(b.ttc) - Number(a.ttc); }).slice(0, 5);
@@ -372,8 +372,8 @@ function rvDashWidget() {
         + '<button class="btn btn-ghost" style="padding:4px 10px;font-size:12px" onclick="rvGoTo(\'overview\')">Stats Reveal →</button></div>'
         + '<div class="stats-grid" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">'
         + rvStat('CA TTC aujourd\'hui', rvEur(td.ttc), 'Hier (journée entière) : ' + rvEur(yd.ttc))
-        + rvStat('CA TTC ce mois', rvEur(m.ttc), 'Net : ' + rvEur(m.net))
-        + rvStat('Part agence ce mois', rvEur(m.agency), null, 'var(--accent-green)')
+        + rvStat('CA TTC ce mois', rvEur(m.ttc))
+        + rvStat('CA net ce mois', rvEur(m.net), 'Après TVA et les 20 % de Reveal', 'var(--accent-green)')
         + rvStat('Nouveaux abonnés aujourd\'hui', rvNum(td.new_subs), rvNum(m.subs) + ' ce mois')
         + '</div>'
         + '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-top:14px;align-items:start">'

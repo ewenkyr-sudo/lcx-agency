@@ -62,10 +62,7 @@ const RULES = [
   ['PUT|DELETE', /^\/api\/content-posts\/(\d+)$/, lookup('content_posts')],
 
   // Finances
-  ['GET', /^\/api\/finance\/(summary|monthly|breakdown|due|commissions)$/, OK],
-  ['GET', /^\/api\/payments$/, OK],
-  ['POST', /^\/api\/payments$/, byBody],
-  ['PUT|DELETE', /^\/api\/payments\/(\d+)$/, lookup('payments')],
+  ['GET', /^\/api\/finances$/, OK],   // la route ne renvoie que ses propres chiffres
   ['GET', /^\/api\/model-revenue-objectives$/, OK],
   ['POST', /^\/api\/model-revenue-objectives$/, byBody],
   ['PUT', /^\/api\/model-revenue-objectives\/(\d+)$/, lookup('model_revenue_objectives')],

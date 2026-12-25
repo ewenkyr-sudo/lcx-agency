@@ -72,7 +72,7 @@ function myOverview(b) {
     var t = o.totals;
     var types = (o.byType || []).map(function(x) { return rvEsc(x.type) + ' ' + rvEur(x.amount); }).join(' · ');
     b.innerHTML = '<div class="stats-grid" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">'
-      + rvStat('CA net', rvEur(t.net), '≈ ' + rvEur(Math.round(t.net / 0.6107)) + ' TTC payés par les fans (estimé)' + (types ? '<br>' + types : ''))
+      + rvStat('CA net', rvEur(t.net), 'CA ' + rvEur(Math.round(t.net / 0.8)) + ' avant les 20 % de MyM' + (types ? '<br>' + types : ''))
       + rvStat('Nouveaux abonnés', rvNum(t.new_subs), rvNum(t.subscribers) + ' abonnés au total')
       + rvStat('Ventes', rvNum(t.sales), rvNum(t.buyers) + ' acheteur' + (t.buyers > 1 ? 's' : '') + (t.sales ? ' · panier ' + rvEur(Math.round(t.tx_net / t.sales)) : ''))
       + rvStat('LTV par abonné', o.ltv != null ? rvEur(o.ltv) : '–', 'Revenus depuis la création divisés par le nombre d\'abonnés', 'var(--accent-blue)')
@@ -86,7 +86,7 @@ function myOverview(b) {
             + '<td style="font-weight:600">' + rvEur(a.net) + '</td><td>' + rvNum(a.new_subs) + '</td><td>' + rvNum(a.subscribers) + (grow != null ? '<div style="font-size:11px;color:' + (grow >= 0 ? 'var(--accent-green)' : 'var(--accent-red)') + '">' + (grow >= 0 ? '+' : '') + rvNum(grow) + ' en 30 j</div>' : '') + '</td>'
             + '<td>' + rvEur(a.total_cents) + '</td><td style="font-weight:600">' + (a.ltv != null ? rvEur(a.ltv) : '–') + '</td><td>' + rvEur(a.validated_cents) + '<div style="font-size:11px;color:var(--text-tertiary)">' + rvEsc(a.next_payout || '') + '</div></td></tr>';
         }).join('') + '</tbody></table></div>')
-      + '<div style="font-size:12px;color:var(--text-tertiary);margin-top:10px">MyM n\'affiche que la part de la modèle : les montants sont nets (pas de TTC comme sur Reveal). Le CA jour par jour vient du graphique MyM depuis la création du compte ; les nouveaux abonnés et les ventes une par une sont relevés depuis la connexion au CRM.</div>';
+      + '<div style="font-size:12px;color:var(--text-tertiary);margin-top:10px">MyM n\'affiche que la part de la modèle : les montants sont nets, après ses 20 %. La TVA n\'est pas comptée (elle apparaît seulement sur les virements). Le CA jour par jour vient du graphique MyM depuis la création du compte ; les nouveaux abonnés et les ventes une par une sont relevés depuis la connexion au CRM.</div>';
     myDaily();
   }).catch(function(e) { myErr(b, e); });
 }
