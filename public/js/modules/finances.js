@@ -113,7 +113,7 @@ function finMonth(b) {
   b.innerHTML = finWarnings(o)
     + '<div class="fin-top"><div class="panel fin-hero"><div class="fin-label">Ce qu\'il te reste · ' + finPeriod(o.range) + '</div><div class="fin-big">' + rvEur(mineVal) + '</div><div class="fin-sub">' + finDiff(mineVal, minePrev, o) + '</div></div>'
     + '<div class="panel fin-hero"><div class="fin-label">Net après plateformes</div><div class="fin-big" style="color:var(--text-primary)">' + rvEur(t.net) + '</div><div class="fin-sub">CA hors TVA ' + rvEur(t.ca) + (o.prev.net ? ' · ' + finDiff(t.net, o.prev.net, o) : '') + '</div></div></div>'
-    + '<div class="panel fin-pad"><div class="fin-title">' + (o.owner ? 'Le partage' : 'Le partage de tes modèles') + '</div><div class="fin-bar">' + parts.map(function(p) { return '<span style="flex:' + (p[2] / sum) + ' 0 0;background:' + FIN_COL[p[0]] + '" title="' + p[1] + ' : ' + rvEur(p[2]) + '"></span>'; }).join('') + '</div>'
+    + '<div class="panel fin-pad"><div class="fin-title">' + (o.owner ? 'Le partage' : 'Le partage de tes modèles') + '</div>' + (o.billed.length ? '<div class="fin-sub" style="margin:2px 0 10px">Chatting : montant réel des factures (' + o.billed.map(function(x) { return finDay(x.start) + ' → ' + finDay(x.end); }).join(', ') + '), estimé pour le reste</div>' : '') + '<div class="fin-bar">' + parts.map(function(p) { return '<span style="flex:' + (p[2] / sum) + ' 0 0;background:' + FIN_COL[p[0]] + '" title="' + p[1] + ' : ' + rvEur(p[2]) + '"></span>'; }).join('') + '</div>'
     + '<div class="fin-legend">' + parts.map(function(p) { return '<div>' + finDot(FIN_COL[p[0]]) + '<span>' + p[1] + '</span><strong>' + rvEur(p[2]) + '</strong><em>' + finPct(p[2], t.net) + '</em></div>'; }).join('') + '</div></div>'
     + finTable(o, chat)
     + (o.owner && o.range.month ? finSettleList(o) : '')
@@ -182,18 +182,56 @@ function finChart(o, chat) {
 function finInvoices(b) {
   var o = fin.data, name = rvEsc(o.chatting_name || 'l\'agence de chatting');
   var st = { open: finTag('En cours', 'info'), due: finTag('À payer', 'warn'), paid: finTag('Payée', 'ok') };
-  b.innerHTML = '<div class="fin-sub" style="margin-bottom:14px">' + (o.owner ? 'Le CRM calcule ce que ' + name + ' doit te facturer. Saisis le montant reçu pour voir l\'écart.' : 'Ce que tu dois renvoyer pour le chatting de tes modèles.') + '</div><div class="fin-inv">'
+  b.innerHTML = '<div class="fin-sub" style="margin-bottom:14px">' + (o.owner ? 'Dépose le PDF de ' + name + ' (la version avec le détail par compte) : le CRM compare chaque compte et calcule ce qu\'on te doit avec les vrais montants.' : 'Ce que tu dois renvoyer pour le chatting de tes modèles.') + '</div>'
+    + (o.owner ? '<label class="fin-drop" ondragover="event.preventDefault()" ondrop="event.preventDefault();finUpload(event.dataTransfer.files[0])"><input type="file" accept="application/pdf,.pdf" onchange="finUpload(this.files[0]);this.value=\'\'"><strong>Ajouter une facture PDF</strong><span>La période est reconnue toute seule</span></label>' : '') + '<div class="fin-inv">'
     + o.invoices.map(function(i) {
       var total = o.owner ? i.expected : i.owed, gap = o.owner && i.amount != null ? i.amount - i.expected : null;
       return '<div class="panel fin-pad"><div class="fin-inv-h"><div><div class="fin-title">Du ' + finDay(i.start) + ' au ' + finDay(i.end) + '</div><div class="fin-sub">Facture reçue le ' + finDay(i.due) + '</div></div>' + (o.owner ? st[i.status] : i.paid_back ? finTag('Réglé', 'ok') : i.status === 'open' ? st.open : finTag('À renvoyer', 'warn')) + '</div>'
-        + '<div class="fin-label" style="margin-top:14px">' + (o.owner ? (i.status === 'open' ? 'Attendu pour l\'instant' : 'Montant attendu') : 'Tu dois') + '</div><div class="fin-big" style="font-size:26px;color:var(--text-primary)">' + rvEur(total) + '</div>'
-        + (o.owner ? '<div class="fin-inv-f"><label>Montant de la facture<input class="form-input" inputmode="decimal" placeholder="Ex. 4 250,00" value="' + (i.amount != null ? String((i.amount / 100).toFixed(2)).replace('.', ',') : '') + '" onchange="finInvoice(\'' + i.start + '\',{amount:this.value})"></label>'
+        + '<div class="fin-label" style="margin-top:14px">' + (o.owner ? (i.status === 'open' ? 'Attendu pour l\'instant' : 'Montant attendu') : i.status === 'open' || i.real ? 'Tu dois' : 'Tu dois (estimation, facture pas encore reçue)') + '</div><div class="fin-big" style="font-size:26px;color:var(--text-primary)">' + rvEur(total) + '</div>'
+        + (i.pdf ? '<div class="fin-pdf"><span>Facture ' + rvEsc(i.pdf.number || '') + '<br><strong>' + finMoney(i.pdf.total, i.pdf.currency) + '</strong>' + (i.pdf.currency !== 'EUR' ? ' à 1 € = ' + String(i.pdf.rate).replace('.', ',') + ' $, soit ' + finMoney(i.pdf.amount, 'EUR') : '') + '</span><button class="btn btn-ghost" onclick="finUnpdf(\'' + i.start + '\')">Retirer</button></div>' + finUnmatched(o, i) : '')
+        + (o.owner ? '<div class="fin-inv-f"><label>' + (i.pdf ? 'Montant payé, en euros' : 'Montant de la facture, en euros') + '<input class="form-input" inputmode="decimal" placeholder="Ex. 4 250,00" value="' + (i.amount != null ? String((i.amount / 100).toFixed(2)).replace('.', ',') : '') + '" onchange="finInvoice(\'' + i.start + '\',{amount:this.value})"></label>'
           + '<button class="btn ' + (i.status === 'paid' ? 'btn-ghost' : 'btn-primary') + '"' + (i.status === 'open' ? ' disabled title="La période n\'est pas terminée"' : '') + ' onclick="finInvoice(\'' + i.start + '\',{paid:' + (i.status !== 'paid') + '})">' + (i.status === 'paid' ? 'Annuler « payée »' : 'Marquer payée') + '</button></div>'
           + (gap != null ? '<div class="fin-gap ' + (Math.abs(gap) < 100 ? 'ok' : gap > 0 ? 'bad' : 'info') + '">' + (Math.abs(gap) < 100 ? 'La facture correspond.' : gap > 0 ? 'Facturé ' + rvEur(gap) + ' de plus que prévu.' : 'Facturé ' + rvEur(-gap) + ' de moins que prévu.') + '</div>' : '')
           + i.owed.map(function(w) { return '<label class="fin-settle"><input type="checkbox"' + (w.paid ? ' checked' : '') + ' onchange="finInvoice(\'' + i.start + '\',{partner:' + w.user_id + ',partner_paid:this.checked})"><span class="fin-grow"><strong>' + rvEsc(w.name) + ' te doit</strong><small>coche quand c\'est reçu</small></span><strong>' + rvEur(w.amount) + '</strong></label>'; }).join('') : '')
-        + (i.models.length ? '<details class="fin-det"><summary>Détail par modèle</summary>' + i.models.map(function(m) { return '<div class="fin-line"><span>' + finDot(modelColor(m.model_id, m.name)) + rvEsc(m.name) + '<small>' + FIN_PLATS.filter(function(p) { return m.platforms[p]; }).map(function(p) { return PLAT[p].label + ' ' + rvEur(m.platforms[p]); }).join(' · ') + '</small></span><strong>' + rvEur(m.chatting) + '</strong></div>'; }).join('') + '</details>' : '')
+        + (i.pdf && i.pdf.compare.length ? finCompare(i.pdf.compare) : '')
+        + (i.models.length ? '<details class="fin-det"><summary>' + (i.real ? 'Coût réel par modèle' : 'Détail par modèle') + '</summary>' + i.models.map(function(m) { return '<div class="fin-line"><span>' + finDot(modelColor(m.model_id, m.name)) + rvEsc(m.name) + '<small>' + FIN_PLATS.filter(function(p) { return m.platforms[p]; }).map(function(p) { return PLAT[p].label + ' ' + rvEur(m.platforms[p]); }).join(' · ') + '</small></span><strong>' + rvEur(m.chatting) + '</strong></div>'; }).join('') + '</details>' : '')
         + '</div>';
     }).join('') + '</div>';
+}
+function finMoney(c, cur) { return (c / 100).toLocaleString('fr-FR', { style: 'currency', currency: cur === 'USD' ? 'USD' : 'EUR' }).replace('$US', '$'); }
+function finCompare(list) {
+  return '<details class="fin-det" open><summary>Attendu et facturé, compte par compte</summary><table class="fin-cmp"><thead><tr><th>Compte</th><th>Attendu</th><th>Facturé</th><th>Écart</th></tr></thead><tbody>'
+    + list.map(function(c) {
+      var d = c.billed - c.expected, big = Math.abs(d) >= 500;
+      return '<tr><td>' + rvEsc(c.name) + '<small>' + PLAT[c.platform].label + '</small></td><td>' + rvEur(c.expected) + '</td><td>' + (c.billed ? rvEur(c.billed) : '–') + '</td><td style="' + (big ? 'font-weight:600;color:var(--accent-' + (d > 0 ? 'red' : 'blue-light') + ')' : 'color:var(--text-tertiary)') + '">' + (Math.abs(d) < 100 ? '=' : (d > 0 ? '+' : '−') + rvEur(Math.abs(d))) + '</td></tr>';
+    }).join('') + '</tbody></table></details>';
+}
+function finUnmatched(o, i) {
+  if (!i.pdf.unmatched.length) return '';
+  return '<div class="fin-warn">Relie ces comptes pour que la facture soit prise en compte :' + i.pdf.unmatched.map(function(u) {
+    return '<div class="fin-link" data-account="' + rvEsc(u.account) + '"><strong>' + rvEsc(u.account) + ' · ' + finMoney(u.cents, 'EUR') + '</strong><select class="form-input l-model" aria-label="Modèle"><option value="">Modèle…</option>' + o.crm_models.map(function(m) { return '<option value="' + m.id + '"' + (m.id === u.model_id ? ' selected' : '') + '>' + rvEsc(m.name) + '</option>'; }).join('')
+      + '</select><select class="form-input l-plat" aria-label="Plateforme"><option value="">Plateforme…</option>' + FIN_PLATS.map(function(p) { return '<option value="' + p + '"' + (p === u.platform ? ' selected' : '') + '>' + PLAT[p].label + '</option>'; }).join('') + '</select><button class="btn btn-primary" onclick="finLink(this)">Relier</button></div>';
+  }).join('') + '</div>';
+}
+function finLink(btn) {
+  var r = btn.closest('.fin-link'), m = r.querySelector('.l-model').value, p = r.querySelector('.l-plat').value;
+  if (!m || !p) return rvToast('Choisis le modèle et la plateforme', 'error');
+  btn.disabled = true;
+  finApi('PUT', '/invoices/account', { account: r.dataset.account, model_id: +m, platform: p }).then(function() { rvToast('Compte relié', 'success'); return renderFinance(); }).catch(function(e) { btn.disabled = false; rvToast(e.message, 'error'); });
+}
+function finUpload(file) {
+  if (!file) return;
+  if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') return rvToast('Choisis un fichier PDF', 'error');
+  if (file.size > 5e6) return rvToast('Ce PDF dépasse 5 Mo', 'error');
+  rvToast('Lecture de la facture…', 'info');
+  fetch('/api/finances/invoices/pdf', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/pdf' }, body: file })
+    .then(function(r) { return r.json().catch(function() { return {}; }).then(function(j) { if (!r.ok) throw new Error(j.error || ('Erreur ' + r.status)); return j; }); })
+    .then(function(j) { fin.month = j.start.slice(0, 7); rvToast('Facture ajoutée', 'success'); return renderFinance(); })
+    .catch(function(e) { rvToast(e.message, 'error'); });
+}
+function finUnpdf(start) {
+  if (!confirm('Retirer cette facture ? Le CRM reviendra à son estimation.')) return;
+  finApi('DELETE', '/invoices/' + start + '/pdf').then(function() { rvToast('Facture retirée', 'success'); return renderFinance(); }).catch(function(e) { rvToast(e.message, 'error'); });
 }
 function finInvoice(start, body) {
   finApi('PUT', '/invoices/' + start, body).then(function() { rvToast('Enregistré', 'success'); return renderFinance(); }).catch(function(e) { rvToast(e.message, 'error'); renderFinance(); });

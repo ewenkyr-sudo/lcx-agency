@@ -14,4 +14,14 @@ async function loadConfig(agencyId) {
     costs: costs.rows,
   };
 }
-module.exports = { loadConfig, parisDate };
+
+// factures PDF importées, prêtes pour applyInvoices : [{ start, end, complete, items: [{ model_id, name, platform, cents }] }]
+const { matchLines } = require('./compute');
+async function loadBilled(agencyId, settings) {
+  const [inv, models] = await Promise.all([
+    pool.query(`SELECT to_char(period_start,'YYYY-MM-DD') k, amount_cents, pdf FROM finance_invoices WHERE agency_id = $1 AND pdf IS NOT NULL`, [agencyId]),
+    pool.query('SELECT id, name FROM models WHERE agency_id = $1 OR agency_id IS NULL', [agencyId]),
+  ]);
+  return inv.rows.map(r => matchLines(r.k, r.pdf, r.amount_cents, models.rows, settings.aliases || {}));
+}
+module.exports = { loadBilled, loadConfig, parisDate };
