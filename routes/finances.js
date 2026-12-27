@@ -27,19 +27,7 @@ router.get('/', wrap(async (req, res) => {
   const a = req.agencyId, today = parisDate(0), cur = today.slice(0, 7);
   const month = isMonth(req.query.month) && req.query.month <= cur ? req.query.month : cur;
   // la vue d'ensemble suit from/to, les factures suivent month
-  const isDay = d => /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) && !isNaN(Date.parse(d)) && new Date(d).toISOString().slice(0, 10) === d;
-  let from = cur + '-01', to = today;
-  if (req.query.from || req.query.to) {
-    from = req.query.from; to = req.query.to;
-    if (!isDay(from) || !isDay(to)) throw fail(400, 'Dates invalides');
-    if (from > to) [from, to] = [to, from];
-    if (to > today) to = today;
-    if (from > to) from = to;
-    if (F.daysBetween(from, to) > 800) throw fail(400, 'Choisis une période de 2 ans maximum');
-  }
-  // le 1er du mois, « ce mois » tient sur un seul jour : on garde quand même la vue du mois
-  const R = F.range(from, to, today);
-  if (from === cur + '-01' && to === today && today.slice(8) === '01' && req.query.whole === '1') Object.assign(R, { month: cur, prev: { from: F.addMonth(cur, -1) + '-01', to: F.addMonth(cur, -1) + '-01' } });
+  const R = F.readRange(req.query, today);
   const { cfgs, settings, costs } = await loadConfig(a);
   const owner = req.finOwner, me = req.user.id;
   const mine = id => { const c = cfgs[id]; return !!c && c.manager !== 'me' && c.partner_user_id === me; };

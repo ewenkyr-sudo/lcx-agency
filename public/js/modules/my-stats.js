@@ -1,4 +1,4 @@
-// MES STATS — page des comptes « Modèle » : ses revenus, ses meilleurs fans, ses liens de tracking et ses paiements.
+// MES STATS — page des comptes « Modèle » : ses revenus, ses meilleurs fans, ses liens de tracking (ses gains sont dans my-finances.js).
 // Données : /api/my-stats (filtrées côté serveur sur les fiches reliées à son compte).
 // Réutilise PLAT, PLAT_PRESETS, platRange (platforms.js) et rvEsc, rvEur, rvNum, rvStat (reveal.js).
 
@@ -30,19 +30,19 @@ function mystPlat(k) {
 function renderMyStats() {
   var box = document.getElementById('my-stats-content');
   if (!box) return;
-  var tabs = [['revenue', 'Revenus'], ['fans', 'Meilleurs fans'], ['tracking', 'Liens de tracking'], ['payments', 'Paiements']];
+  var tabs = [['revenue', 'Revenus'], ['fans', 'Meilleurs fans'], ['tracking', 'Liens de tracking']];
   var r = platRange(myst.preset === 'custom' ? 'custom' : myst.preset);
   if (myst.preset === 'custom') r = [myst.from || r[0], myst.to || r[1]];
   var today = platRange('today')[0];
   box.innerHTML = '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">' + tabs.map(function(t) {
       return '<button class="filter-chip' + (myst.tab === t[0] ? ' active' : '') + '" onclick="mystTab(\'' + t[0] + '\')">' + t[1] + '</button>';
     }).join('') + '</div>'
-    + (myst.tab === 'payments' ? '' : '<div class="plat-periods" style="margin-bottom:14px">' + PLAT_PRESETS.map(function(x) {
+    + '<div class="plat-periods" style="margin-bottom:14px">' + PLAT_PRESETS.map(function(x) {
       return '<button class="filter-chip' + (myst.preset === x[0] ? ' active' : '') + '" onclick="mystSetPreset(\'' + x[0] + '\')">' + x[1] + '</button>';
-    }).join('') + '<span class="plat-dates' + (myst.preset === 'custom' ? ' on' : '') + '"><input type="date" id="myst-from" value="' + r[0] + '" max="' + today + '" onchange="mystSetDates()"><span>→</span><input type="date" id="myst-to" value="' + r[1] + '" max="' + today + '" onchange="mystSetDates()"></span></div>')
+    }).join('') + '<span class="plat-dates' + (myst.preset === 'custom' ? ' on' : '') + '"><input type="date" id="myst-from" value="' + r[0] + '" max="' + today + '" onchange="mystSetDates()"><span>→</span><input type="date" id="myst-to" value="' + r[1] + '" max="' + today + '" onchange="mystSetDates()"></span></div>'
     + '<div id="myst-body"><div style="color:var(--text-tertiary);padding:20px">Chargement…</div></div>';
   var b = document.getElementById('myst-body');
-  ({ revenue: mystRevenue, fans: mystFans, tracking: mystTracking, payments: mystPayments }[myst.tab] || mystRevenue)(b);
+  ({ revenue: mystRevenue, fans: mystFans, tracking: mystTracking }[myst.tab] || mystRevenue)(b);
 }
 function mystErr(b, e) { b.innerHTML = mystEmpty('Impossible de charger tes stats', rvEsc(e.message)); }
 function mystNotLinked(b) {
@@ -60,14 +60,14 @@ function mystRevenue(b) {
     };
     var subs = ['reveal', 'onlyfans', 'mym'].filter(function(k) { return keys.indexOf(k) >= 0; }).map(function(k) { return PLAT[k].label + ' ' + rvNum(p[k].subs_period); }).join(' · ')
       + (keys.indexOf('telegram') >= 0 ? (keys.length > 1 ? ' · ' : '') + rvNum(p.telegram.contacts_period) + ' nouveaux contacts Telegram' : '');
-    var sh = o.reveal_share;
+    var sh = o.reveal_sales;
     b.innerHTML = (o.models.length > 1 ? '<div style="font-size:12px;color:var(--text-tertiary);margin-bottom:8px">Fiches : ' + o.models.map(function(m) { return rvEsc(m.name); }).join(', ') + '</div>' : '')
       + '<div class="stats-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">'
       + rvStat('CA de la période', rvEur(t.period.ttc), (split('period') || 'Rien sur cette période') + '<div style="margin-top:3px">Net ' + rvEur(t.period.net) + '</div>', 'var(--accent-green)')
       + rvStat('Aujourd\'hui', rvEur(t.today.ttc), split('today') || null)
       + rvStat('Hier', rvEur(t.yesterday.ttc), split('yesterday') || null)
       + rvStat('Nouveaux abonnés', rvNum(t.subs_period), subs || null)
-      + (sh && (sh.model > 0 || p.reveal.period.ttc > 0) ? rvStat('Ta part sur Reveal', rvEur(sh.model), rvNum(sh.ppv) + ' PPV achetés · ' + rvNum(sh.tips) + ' pourboires', 'var(--accent-blue-light)') : '')
+      + (sh && (sh.ppv > 0 || sh.tips > 0) ? rvStat('PPV achetés sur Reveal', rvNum(sh.ppv), rvNum(sh.tips) + ' pourboires') : '')
       + '</div>'
       + '<div class="panel" style="padding:16px;margin-top:14px"><div style="font-weight:600">CA par ' + platStep(o).name + '</div><div style="font-size:12px;color:var(--text-tertiary);margin:2px 0 8px">Par plateforme, ce que les fans ont payé (TTC)</div><div style="position:relative;height:240px"><canvas id="myst-chart"></canvas></div></div>'
       + '<div style="font-size:11px;color:var(--text-tertiary);margin-top:8px">CA = ce que les fans ont payé (la TVA n\'existe que sur Reveal). Net = ce qui reste après la commission des plateformes.</div>';
@@ -130,28 +130,5 @@ function mystTracking(b) {
           + '<td>' + rvNum(l.arrivals) + '</td><td>' + rvNum(l.contacts) + '</td><td>' + (l.buyers != null ? rvNum(l.buyers) : '–') + '</td><td style="font-weight:700;white-space:nowrap">' + rvEur(l.revenue) + '</td></tr>';
       }).join('') + '</tbody></table></div>'
       + (o.telegram_error ? '<div style="font-size:12px;color:var(--text-tertiary);margin-top:8px">' + rvEsc(o.telegram_error) + '</div>' : '');
-  }).catch(function(e) { mystErr(b, e); });
-}
-
-// ---------- paiements ----------
-var MYST_PAY_STATUS = { paid: ['Payé', 'var(--accent-green)'], pending: ['En attente', 'var(--accent-yellow, #EAB308)'] };
-function mystPayments(b) {
-  mystApi('/payments').then(function(o) {
-    if (!o.linked) return mystNotLinked(b);
-    if (!o.payments.length) { b.innerHTML = mystEmpty('Aucun paiement pour l\'instant', 'Tes paiements apparaîtront ici dès que l\'agence les aura enregistrés.'); return; }
-    var eur = function(v) { return v == null ? '–' : Number(v).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' }); };
-    var paid = o.payments.filter(function(p) { return p.status === 'paid'; }).reduce(function(s, p) { return s + (p.net_amount != null ? p.net_amount : p.amount || 0); }, 0);
-    var wait = o.payments.filter(function(p) { return p.status !== 'paid'; }).reduce(function(s, p) { return s + (p.net_amount != null ? p.net_amount : p.amount || 0); }, 0);
-    var hasNet = o.payments.some(function(p) { return p.net_amount != null; });
-    b.innerHTML = '<div class="stats-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));margin-bottom:14px">'
-      + rvStat('Déjà payé', eur(paid), null, 'var(--accent-green)') + rvStat('En attente', eur(wait)) + '</div>'
-      + '<div class="panel" style="padding:0;overflow:auto"><table class="table" style="width:100%"><thead><tr><th style="text-align:left">Mois</th><th>Montant</th>' + (hasNet ? '<th>Net</th>' : '') + '<th>Statut</th><th>Payé le</th></tr></thead><tbody>'
-      + o.payments.map(function(p) {
-        var st = MYST_PAY_STATUS[p.status] || [rvEsc(p.status || ''), 'var(--text-tertiary)'];
-        var m = /^\d{4}-\d{2}$/.test(p.month) ? new Date(p.month + '-15T12:00:00').toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }) : rvEsc(p.month);
-        return '<tr><td style="text-align:left;text-transform:capitalize">' + m + (o.payments.some(function(x) { return x.model_name !== p.model_name; }) ? ' <span style="font-size:11px;color:var(--text-tertiary);text-transform:none">' + rvEsc(p.model_name) + '</span>' : '') + '</td>'
-          + '<td style="font-weight:600">' + eur(p.amount) + '</td>' + (hasNet ? '<td>' + eur(p.net_amount) + '</td>' : '')
-          + '<td style="color:' + st[1] + ';font-weight:600">' + st[0] + '</td><td>' + (p.payment_date ? mystDate(p.payment_date) : '–') + '</td></tr>';
-      }).join('') + '</tbody></table></div>';
   }).catch(function(e) { mystErr(b, e); });
 }
