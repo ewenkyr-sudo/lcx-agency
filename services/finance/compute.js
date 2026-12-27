@@ -72,6 +72,25 @@ function range(from, to, today) {
   return { from, to, days, month: null, prev: { from: addDays(from, -shift), to: addDays(to, -shift) } };
 }
 
+// ?from=&to= (ou « ce mois » par défaut) -> période validée
+function readRange(q, today) {
+  const bad = msg => Object.assign(new Error(msg), { status: 400 }), cur = today.slice(0, 7);
+  const isDay = d => /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) && !isNaN(Date.parse(d)) && new Date(d).toISOString().slice(0, 10) === d;
+  let from = cur + '-01', to = today;
+  if (q.from || q.to) {
+    from = q.from; to = q.to;
+    if (!isDay(from) || !isDay(to)) throw bad('Dates invalides');
+    if (from > to) [from, to] = [to, from];
+    if (to > today) to = today;
+    if (from > to) from = to;
+    if (daysBetween(from, to) > 800) throw bad('Choisis une période de 2 ans maximum');
+  }
+  const R = range(from, to, today), p = addMonth(cur, -1) + '-01';
+  // le 1er du mois, « ce mois » tient sur un seul jour : on garde quand même la vue du mois
+  if (from === cur + '-01' && to === today && today.slice(8) === '01' && q.whole === '1') Object.assign(R, { month: cur, prev: { from: p, to: p } });
+  return R;
+}
+
 // frais sur une période : au prorata des jours, sauf les mois complets et le mois en cours quand la période part d'un 1er du mois
 function costsRange(costs, from, to, today, wholeMonth, netOf) {
   const out = {};
@@ -148,4 +167,4 @@ function applyInvoices(list, billed, cfgs, scope) {
   return out;
 }
 
-module.exports = { matchLines, applyInvoices, range, costsRange, addDays, daysBetween, PLATFORMS, KEYS, periods, addMonth, monthEnd, splitRow, lines, byModel, costsOf, invoice, zero, add };
+module.exports = { readRange, matchLines, applyInvoices, range, costsRange, addDays, daysBetween, PLATFORMS, KEYS, periods, addMonth, monthEnd, splitRow, lines, byModel, costsOf, invoice, zero, add };

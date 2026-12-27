@@ -6,6 +6,9 @@ const express = require('express');
 const pool = require('../db/pool');
 const { authMiddleware } = require('../middlewares/auth');
 const platforms = require('./platforms');
+const { loadRows } = require('../services/platform-rows');
+const { loadConfig } = require('../services/finance/data');
+const F = require('../services/finance/compute');
 
 const router = express.Router();
 const wrap = fn => (req, res) => fn(req, res).catch(e => {
@@ -50,17 +53,17 @@ router.get('/summary', wrap(async (req, res) => {
   const { from, to } = range(req);
   req.query.from = from; req.query.to = to;
   const s = await platforms.buildSummary(req);
-  // sa part sur Reveal (donnée par l'API Reveal)
+  // sa part n'est pas ici : elle est dans ses Finances
   const rv = await revealIds(req);
   const share = rv.length ? (await safe(
-    `SELECT COALESCE(SUM(model_revenue),0)::bigint model, COALESCE(SUM(new_subscribers),0)::int subs, COALESCE(SUM(ppv_purchased),0)::int ppv, COALESCE(SUM(tips_count),0)::int tips
+    `SELECT COALESCE(SUM(ppv_purchased),0)::int ppv, COALESCE(SUM(tips_count),0)::int tips
      FROM reveal_stats_daily WHERE agency_id = $1 AND reveal_model_id = ANY($2::text[]) AND date BETWEEN $3 AND $4`, [req.agencyId, rv, from, to]))[0] : null;
   res.json({
     linked: true, models: req.myModels, from: s.from, to: s.to, days: s.days, today: s.today, yesterday: s.yesterday,
     // pas d'état de connexion de l'agence ni de taux de change : seulement ses chiffres
     platforms: Object.fromEntries(Object.entries(s.platforms).map(([k, p]) => [k, { today: p.today, yesterday: p.yesterday, period: p.period, subs_period: p.subs_period, contacts_period: p.contacts_period }])),
     total: s.total, daily: s.daily,
-    reveal_share: share ? { model: Number(share.model), subs: share.subs, ppv: share.ppv, tips: share.tips } : null,
+    reveal_sales: share ? { ppv: share.ppv, tips: share.tips } : null,
   });
 }));
 
@@ -130,15 +133,39 @@ router.get('/tracking', wrap(async (req, res) => {
   res.json({ linked: true, from, to, links, telegram_error });
 }));
 
-// ---------- paiements (ce qu'elle touche) ----------
-router.get('/payments', wrap(async (req, res) => {
-  if (!req.myModels.length) return res.json({ linked: false, payments: [] });
+// ---------- finances : sa part, plateforme par plateforme et mois par mois ----------
+// Rien sur l'agence de chatting, les associés ou la part de l'agence n'est envoyé ici.
+router.get('/finances', wrap(async (req, res) => {
+  if (!req.myModels.length) return res.json({ linked: false });
+  const a = req.agencyId, today = parisDate(0), cur = today.slice(0, 7), R = F.readRange(req.query, today);
+  const first = F.addMonth(cur, -11);
+  const { cfgs } = await loadConfig(a);
+  const since = [first, R.prev.from.slice(0, 7)].sort()[0] + '-01';
+  const all = F.lines(await loadRows(a, since, today, req.modelScope), cfgs).filter(l => l.d <= today);
+  const sum = list => list.reduce((s, l) => ({ net: s.net + l.net, share: s.share + l.model, unset: s.unset + l.todo }), { net: 0, share: 0, unset: 0 });
+  const round = o => ({ net: Math.round(o.net), share: Math.round(o.share), unset: Math.round(o.unset) });
+  const inR = all.filter(l => l.d >= R.from && l.d <= R.to);
+  const platforms = F.PLATFORMS.map(p => {
+    const t = sum(inR.filter(l => l.platform === p)), base = t.net - t.unset;
+    return { platform: p, ...round(t), pct: base > 0 && t.share > 0 ? Math.round(t.share / base * 1000) / 10 : null };
+  }).filter(p => p.net || p.share);
+
   // les notes internes de l'agence ne sont pas renvoyées
-  const rows = await safe(
-    `SELECT p.id, p.month, p.amount, p.net_amount, p.status, p.payment_date, m.name model_name
-     FROM payments p JOIN models m ON m.id = p.model_id
-     WHERE p.model_id = ANY($1::int[]) AND (p.agency_id = $2 OR p.agency_id IS NULL) ORDER BY p.month DESC, p.id DESC LIMIT 36`, [req.modelScope, req.agencyId]);
-  res.json({ linked: true, payments: rows.map(p => ({ ...p, amount: p.amount != null ? Number(p.amount) : null, net_amount: p.net_amount != null ? Number(p.net_amount) : null })) });
+  const pays = await safe(
+    `SELECT p.month, p.amount, p.net_amount, p.status, p.payment_date FROM payments p
+     WHERE p.model_id = ANY($1::int[]) AND (p.agency_id = $2 OR p.agency_id IS NULL)`, [req.modelScope, a]);
+  const months = {};
+  for (let m = first; m <= cur; m = F.addMonth(m, 1)) months[m] = { month: m, ...round(sum(all.filter(l => l.d.slice(0, 7) === m))), paid: 0, pending: 0, paid_at: null };
+  for (const p of pays) {
+    if (!/^\d{4}-\d{2}$/.test(p.month)) continue;
+    const m = months[p.month] = months[p.month] || { month: p.month, net: null, share: null, unset: 0, paid: 0, pending: 0, paid_at: null };
+    m[p.status === 'paid' ? 'paid' : 'pending'] += Math.round(Number(p.net_amount ?? p.amount ?? 0) * 100);
+    if (p.status === 'paid' && p.payment_date && (!m.paid_at || p.payment_date > m.paid_at)) m.paid_at = p.payment_date;
+  }
+  res.json({
+    linked: true, models: req.myModels, range: R, today, current: cur, total: round(sum(inR)), prev: round(sum(all.filter(l => l.d >= R.prev.from && l.d <= R.prev.to))), platforms,
+    months: Object.values(months).filter(m => m.net || m.share || m.paid || m.pending).sort((x, y) => (x.month < y.month ? 1 : -1)),
+  });
 }));
 
 module.exports = router;

@@ -72,6 +72,9 @@
     <div class="nav-item" data-section="my-stats" onclick="switchSection(event)">
       <span class="nav-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg></span> <span>Mes stats</span>
     </div>
+    <div class="nav-item" data-section="my-finances" onclick="switchSection(event)">
+      <span class="nav-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 000 7h5a3.5 3.5 0 010 7H6"/></svg></span> <span>Mes finances</span>
+    </div>
   </div>
 
   <div id="nav-teams" class="nav-section">
@@ -623,8 +626,14 @@
 
   <!-- MES STATS (comptes Modèle) -->
   <div class="section" id="section-my-stats">
-    <div class="page-header"><div><div class="page-title">Mes stats</div><div class="page-subtitle">Tes revenus, tes meilleurs fans, tes liens et tes paiements</div></div></div>
+    <div class="page-header"><div><div class="page-title">Mes stats</div><div class="page-subtitle">Tes ventes, tes meilleurs fans et tes liens</div></div></div>
     <div id="my-stats-content"></div>
+  </div>
+
+  <!-- MES FINANCES (comptes Modèle) -->
+  <div class="section" id="section-my-finances">
+    <div class="page-header"><div><div class="page-title">Mes finances</div><div class="page-subtitle">Ce que tu gagnes, après la commission des plateformes</div></div></div>
+    <div id="my-finances-content"></div>
   </div>
 
   <!-- REVEAL API SECTION -->
@@ -1458,7 +1467,7 @@ function applyRoleBasedAccess() {
     admin: isStudentAgency ? studentOwnedSections : adminSections,
     super_admin: isStudentAgency ? studentOwnedSections : adminSections,
     platform_admin: adminSections,
-    model: ['planning', 'tasks', 'content', 'my-stats'],
+    model: ['planning', 'tasks', 'content', 'my-stats', 'my-finances'],
     chatter: ['planning', 'tasks', 'content', 'chatters'],
     outreach: ['planning', 'tasks', 'content', 'outreach'],
     va: ['planning', 'tasks', 'content', 'va'],
@@ -1551,6 +1560,7 @@ function switchSection(e) {
     'analytics': renderAnalytics,
     'reveal': renderReveal,
     'my-stats': renderMyStats,
+    'my-finances': renderMyFinances,
     'sfs': renderSfs,
     'content': renderContent,
     'telegram': renderTelegram,
@@ -2014,6 +2024,7 @@ var origSwitchSection = typeof switchSection === 'function' ? switchSection : nu
 <script src="/js/modules/content.js"></script>
 <script src="/js/modules/autopost.js"></script>
 <script src="/js/modules/finances.js"></script>
+<script src="/js/modules/my-finances.js"></script>
 <script src="/js/modules/misc.js"></script>
 <script src="/js/modules/command-palette.js"></script>
 <script src="/js/modules/agency-switcher.js"></script>
