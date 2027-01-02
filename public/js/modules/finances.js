@@ -56,7 +56,7 @@ function renderFinance() {
   return finApi('GET', '/' + (q.length ? '?' + q.join('&') : '')).then(function(o) {
     if (seq !== fin.seq) return;   // une période plus récente a été demandée
     fin.data = o; fin.month = o.month;
-    if (!o.owner && fin.tab === 'settings') fin.tab = 'month';
+    if (!o.owner && (fin.tab === 'settings' || fin.tab === 'bills')) fin.tab = 'month';
     finRender();
   }).catch(function(e) { c.innerHTML = '<div class="empty-state"><div class="empty-state-title">' + rvEsc(e.message) + '</div></div>'; });
 }
@@ -67,7 +67,7 @@ function finRender() {
   var c = document.getElementById('finance-content'), o = fin.data;
   var sub = document.getElementById('finance-sub');
   if (sub) sub.textContent = o.owner ? 'Qui touche quoi, après la commission des plateformes' : 'Tes modèles et ta part, après la commission des plateformes';
-  var tabs = [['month', 'Vue d\'ensemble'], ['invoices', 'Factures chatting']].concat(o.owner ? [['settings', 'Réglages']] : []);
+  var tabs = [['month', 'Vue d\'ensemble'], ['invoices', 'Factures chatting']].concat(o.owner ? [['bills', 'Factures modèles'], ['settings', 'Réglages']] : []);
   c.innerHTML = '<div class="fin-head"><div class="plat-seg">' + tabs.map(function(t) { return '<button class="' + (fin.tab === t[0] ? 'on' : '') + '" onclick="finSetTab(\'' + t[0] + '\')">' + t[1] + '</button>'; }).join('') + '</div>'
     + (fin.tab !== 'invoices' ? '' : '<div class="fin-month"><button class="btn btn-ghost" aria-label="Mois précédent" onclick="finGoMonth(-1)"' + (o.month <= o.first_month ? ' disabled' : '') + '>‹</button><strong>' + finMonthName(o.month) + '</strong>'
       + '<button class="btn btn-ghost" aria-label="Mois suivant" onclick="finGoMonth(1)"' + (o.month >= o.current ? ' disabled' : '') + '>›</button></div>') + '</div>'
@@ -75,7 +75,7 @@ function finRender() {
       + '<span class="plat-dates' + (fin.preset === 'custom' ? ' on' : '') + '"><input type="date" id="fin-from" aria-label="Du" value="' + o.range.from + '" max="' + o.today + '" onchange="finSetDates()"><span>→</span><input type="date" id="fin-to" aria-label="Au" value="' + o.range.to + '" max="' + o.today + '" onchange="finSetDates()"></span></div>' : '')
     + '<div id="fin-body"></div>';
   var b = document.getElementById('fin-body');
-  ({ month: finMonth, invoices: finInvoices, settings: finSettings }[fin.tab] || finMonth)(b);
+  ({ month: finMonth, invoices: finInvoices, bills: finBills, settings: finSettings }[fin.tab] || finMonth)(b);
 }
 
 // ---------- mois ----------
@@ -284,4 +284,120 @@ function finSave(btn) {
   btn.disabled = true;
   finApi('PUT', '/config', { models: models, costs: costs, settings: { chatting_name: document.getElementById('fin-chat-name').value, shared_payback: document.getElementById('fin-payback').value, remind: document.getElementById('fin-remind').checked } })
     .then(function() { rvToast('Réglages enregistrés', 'success'); fin.tab = 'month'; return renderFinance(); }).catch(function(e) { btn.disabled = false; rvToast(e.message, 'error'); });
+}
+
+// ---------- factures aux modèles, créées dans Qonto ----------
+var FIN_BILL_ST = { draft: ['Brouillon dans Qonto', 'warn'], unpaid: ['Envoyée, pas payée', 'info'], paid: ['Payée', 'ok'], canceled: ['Annulée', 'warn'] };
+function finBills(b) {
+  b.innerHTML = '<div class="skeleton-card" style="height:220px"></div>';
+  finApi('GET', '/bills' + (fin.billMonth ? '?month=' + fin.billMonth : '')).then(function(d) { fin.bills = d; fin.billMonth = d.month; finBillsRender(b); })
+    .catch(function(e) { b.innerHTML = '<div class="empty-state"><div class="empty-state-title">' + rvEsc(e.message) + '</div></div>'; });
+}
+function finBillGo(n) { fin.billMonth = finShift(fin.billMonth, n); finBills(document.getElementById('fin-body')); }
+function finBillsRender(b) {
+  var d = fin.bills, q = d.qonto;
+  var head = '<div class="fin-month" style="margin:0 0 14px"><button class="btn btn-ghost" aria-label="Mois précédent" onclick="finBillGo(-1)">‹</button><strong>' + finMonthName(d.month) + '</strong>'
+    + '<button class="btn btn-ghost" aria-label="Mois suivant" onclick="finBillGo(1)"' + (d.month >= d.current ? ' disabled' : '') + '>›</button></div>';
+  if (!q.connected) { b.innerHTML = finQontoConnect(); return; }
+  var late = d.waiting.filter(function(w) { return w.status === 'unpaid'; }), drafts = d.waiting.filter(function(w) { return w.status === 'draft'; });
+  var owedSum = late.reduce(function(s, w) { return s + w.amount; }, 0);
+  b.innerHTML = (q.last_error ? '<div class="fin-warn"><div>Dernière synchro Qonto ratée : ' + rvEsc(q.last_error) + '</div></div>' : '')
+    + '<div class="fin-top"><div class="panel fin-hero"><div class="fin-label">Solde Qonto · ' + rvEsc(q.org_name || '') + '</div><div class="fin-big">' + (q.balance != null ? rvEur(q.balance) : '–') + '</div><div class="fin-sub">' + rvEsc(q.iban || '') + (q.last_sync_at ? ' · à jour ' + new Date(q.last_sync_at).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '') + ' · <a href="#" onclick="finQontoSync(this);return false">Actualiser</a></div></div>'
+    + '<div class="panel fin-hero"><div class="fin-label">Les modèles te doivent</div><div class="fin-big" style="color:' + (owedSum ? 'var(--accent-yellow-light)' : 'var(--text-primary)') + '">' + rvEur(owedSum) + '</div><div class="fin-sub">' + late.length + ' facture' + (late.length > 1 ? 's' : '') + ' pas encore payée' + (late.length > 1 ? 's' : '') + (drafts.length ? ' · ' + drafts.length + ' brouillon' + (drafts.length > 1 ? 's' : '') + ' à valider dans Qonto' : '') + '</div></div></div>'
+    + finOwedList(d)
+    + '<div class="panel fin-pad">' + head + '<div class="fin-title">Factures de ' + finMonthName(d.month).toLowerCase() + '</div><div class="fin-sub">OnlyFans, MyM et Telegram : ta part + le chatting, sur le net. Reveal te paie directement, pas de facture.</div>'
+    + (d.month >= d.current ? '<div class="fin-sub" style="margin-top:10px">Mois en cours : tu pourras facturer à partir du 1er.</div>' : '')
+    + (d.models.length ? d.models.map(function(m) { return finBillRow(m, d); }).join('') : '<div class="fin-sub" style="padding:18px 0">Rien à facturer ce mois-ci.</div>') + '</div>'
+    + finQontoSettings(q);
+}
+function finOwedList(d) {
+  if (!d.waiting.length) return '';
+  return '<div class="panel fin-pad"><div class="fin-title">Qui te doit quoi</div>' + d.waiting.map(function(w) {
+    var st = FIN_BILL_ST[w.status], sub = finMonthName(w.month) + (w.number ? ' · n° ' + rvEsc(w.number) : '') + (w.status === 'draft' ? ' · à valider dans Qonto' : w.late ? ' · <span style="color:var(--accent-red);font-weight:600">' + w.late + ' j de retard</span>' : w.due_date ? ' · à payer avant le ' + finDay(w.due_date) : '');
+    var act = '';
+    if (w.match) act = '<button class="btn ' + (w.match.sure ? 'btn-primary' : 'btn-ghost') + '" onclick="finBillPaid(' + w.id + ',\'' + rvEsc(w.match.id) + '\',this)">Virement du ' + (w.match.day ? finDay(w.match.day) : '?') + ' : c\'est elle</button>';
+    else if (w.status === 'unpaid') act = '<button class="btn btn-ghost" onclick="finBillPaid(' + w.id + ',null,this)">Marquer payée</button>';
+    return '<div class="fin-settle" style="cursor:default"><span class="fin-grow"><strong>' + rvEsc(w.name) + '</strong><small>' + sub + (w.match ? ' · reçu « ' + rvEsc(w.match.label || w.match.reference || 'virement') + ' »' : '') + '</small></span>'
+      + (w.url ? '<a class="btn btn-ghost" href="' + rvEsc(w.url) + '" target="_blank" rel="noopener">Voir</a>' : '') + act + finTag(st[0], st[1]) + '<strong>' + rvEur(w.amount) + '</strong></div>';
+  }).join('') + '</div>';
+}
+function finBillRow(m, d) {
+  var bl = m.bill, open = fin.open['cl' + m.model_id];
+  var right;
+  if (bl && bl.status !== 'canceled') {
+    var st = FIN_BILL_ST[bl.status];
+    right = (bl.url ? '<a class="btn btn-ghost" href="' + rvEsc(bl.url) + '" target="_blank" rel="noopener">Voir</a>' : '') + finTag(st[0], st[1]) + '<strong>' + rvEur(bl.amount) + '</strong>';
+    if (m.cents && Math.abs(m.cents - bl.amount) > 100) right = '<small style="color:var(--accent-yellow-light)">chiffres changés depuis : ' + rvEur(m.cents) + '</small>' + right;
+  } else {
+    right = (m.client_ok ? '' : '<small style="color:var(--accent-yellow-light)">infos de facturation manquantes</small>')
+      + '<strong>' + rvEur(m.cents) + '</strong>' + (d.month < d.current ? '<button class="btn btn-primary"' + (m.client_ok ? '' : ' disabled') + ' onclick="finBillCreate(' + m.model_id + ',this)">Créer dans Qonto</button>' : '');
+  }
+  var lines = (bl && bl.status !== 'canceled' ? bl.lines : m.lines).map(function(l) { return '<div class="fin-sub" style="display:flex;justify-content:space-between;gap:10px;padding:2px 0"><span>' + rvEsc(l.description) + '</span><span>' + rvEur(l.cents) + '</span></div>'; }).join('');
+  return '<div style="border-top:1px solid var(--border-subtle);padding:12px 0"><div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">' + finDot(modelColor(m.model_id, m.name)) + '<span class="fin-grow"><strong>' + rvEsc(m.name) + '</strong>'
+    + '<small style="display:block;color:var(--text-tertiary)">' + (m.client ? rvEsc(m.client.kind === 'company' ? m.client.company : [m.client.first_name, m.client.last_name].join(' ')) + ' · ' : '') + '<a href="#" onclick="finToggleCl(' + m.model_id + ');return false">' + (m.client_ok ? 'Modifier les infos de facturation' : 'Remplir les infos de facturation') + '</a></small></span>' + right + '</div>'
+    + '<div style="margin:6px 0 0 20px">' + lines + '</div>' + (open ? finClientForm(m) : '') + '</div>';
+}
+function finToggleCl(id) { fin.open['cl' + id] = !fin.open['cl' + id]; finBillsRender(document.getElementById('fin-body')); }
+function finClientForm(m) {
+  var c = m.client || { kind: 'individual', country: 'FR' }, v = function(k) { return rvEsc(c[k] || ''); };
+  var f = function(k, label, ph) { return '<label>' + label + '<input class="form-input" data-k="' + k + '" value="' + v(k) + '"' + (ph ? ' placeholder="' + ph + '"' : '') + '></label>'; };
+  return '<div class="fin-client" id="fin-cl-' + m.model_id + '" style="margin:10px 0 0 20px;padding:14px;border:1px solid var(--border-subtle);border-radius:10px">'
+    + '<div class="fin-form" style="margin-top:0"><label>C\'est<select class="form-input" data-k="kind" onchange="finClKind(this)"><option value="individual"' + (c.kind !== 'company' ? ' selected' : '') + '>Une personne (auto-entrepreneuse ou particulière)</option><option value="company"' + (c.kind === 'company' ? ' selected' : '') + '>Une société</option></select></label>'
+    + '<span class="cl-ind"' + (c.kind === 'company' ? ' style="display:none"' : '') + '>' + f('first_name', 'Prénom') + '</span><span class="cl-ind"' + (c.kind === 'company' ? ' style="display:none"' : '') + '>' + f('last_name', 'Nom') + '</span>'
+    + '<span class="cl-co"' + (c.kind === 'company' ? '' : ' style="display:none"') + '>' + f('company', 'Nom de la société') + '</span>'
+    + f('siren', 'SIREN ou SIRET (si elle en a un)') + f('email', 'Email (optionnel)') + f('street', 'Adresse', 'N° et rue') + f('zip', 'Code postal') + f('city', 'Ville') + f('country', 'Pays (code à 2 lettres)', 'FR') + '</div>'
+    + '<div class="fin-save"><button class="btn btn-primary" onclick="finClSave(' + m.model_id + ',this)">Enregistrer</button></div></div>';
+}
+function finClKind(sel) { var r = sel.closest('.fin-client'), co = sel.value === 'company'; r.querySelectorAll('.cl-ind').forEach(function(x) { x.style.display = co ? 'none' : ''; }); r.querySelectorAll('.cl-co').forEach(function(x) { x.style.display = co ? '' : 'none'; }); }
+function finClSave(id, btn) {
+  var body = {}; document.querySelectorAll('#fin-cl-' + id + ' [data-k]').forEach(function(i) { body[i.dataset.k] = i.value.trim(); });
+  btn.disabled = true;
+  finApi('PUT', '/clients/' + id, body).then(function() { rvToast('Infos enregistrées', 'success'); fin.open['cl' + id] = false; finBills(document.getElementById('fin-body')); })
+    .catch(function(e) { btn.disabled = false; rvToast(e.message, 'error'); });
+}
+function finBillCreate(id, btn) {
+  btn.disabled = true; btn.textContent = 'Création…';
+  finApi('POST', '/bills', { model_id: id, month: fin.billMonth }).then(function() {
+    rvToast(fin.bills.qonto.finalize ? 'Facture créée et validée dans Qonto' : 'Brouillon créé dans Qonto : vérifie-le et valide-le là-bas', 'success'); finBills(document.getElementById('fin-body'));
+  }).catch(function(e) { btn.disabled = false; btn.textContent = 'Créer dans Qonto'; rvToast(e.message, 'error'); });
+}
+function finBillPaid(id, tx, btn) {
+  btn.disabled = true;
+  finApi('POST', '/bills/' + id + '/paid', { tx_id: tx }).then(function() { rvToast('Facture marquée payée dans Qonto', 'success'); finBills(document.getElementById('fin-body')); })
+    .catch(function(e) { btn.disabled = false; rvToast(e.message, 'error'); });
+}
+function finQontoSync(a) {
+  a.textContent = 'Actualisation…';
+  finApi('POST', '/qonto/sync').then(function() { finBills(document.getElementById('fin-body')); }).catch(function(e) { rvToast(e.message, 'error'); finBills(document.getElementById('fin-body')); });
+}
+function finQontoConnect() {
+  return '<div class="panel fin-pad" style="max-width:640px"><div class="fin-title">Connecter Qonto</div>'
+    + '<div class="fin-sub" style="line-height:1.6">Le CRM lit ton solde et les virements reçus, et crée les factures de tes modèles dans ton Qonto. Il ne peut faire aucun virement.<br>'
+    + 'Dans Qonto : <strong>Paramètres › Intégrations et partenaires › Clé API</strong>. Copie l\'<strong>identifiant</strong> et la <strong>clé secrète</strong> et colle-les ici (jamais dans une discussion).</div>'
+    + '<div class="fin-form"><label>Identifiant<input class="form-input" id="fin-q-login" autocomplete="off" spellcheck="false"></label><label>Clé secrète<input class="form-input" id="fin-q-secret" type="password" autocomplete="new-password" spellcheck="false"></label></div>'
+    + '<div class="fin-save"><button class="btn btn-primary" onclick="finQontoSave(this)">Connecter</button></div></div>';
+}
+function finQontoSave(btn) {
+  btn.disabled = true; btn.textContent = 'Connexion…';
+  finApi('PUT', '/qonto', { login: document.getElementById('fin-q-login').value, secret: document.getElementById('fin-q-secret').value })
+    .then(function() { rvToast('Qonto connecté', 'success'); finBills(document.getElementById('fin-body')); })
+    .catch(function(e) { btn.disabled = false; btn.textContent = 'Connecter'; rvToast(e.message, 'error'); });
+}
+function finQontoSettings(q) {
+  var reasons = [['S293B', 'Franchise en base (art. 293 B du CGI)'], ['S262', 'Exonération art. 262 du CGI'], ['S261', 'Exonération art. 261 du CGI'], ['S259', 'Autoliquidation, client hors de France (art. 259)'], ['S283', 'Autoliquidation (art. 283)']];
+  return '<div class="panel fin-pad"><div class="fin-title">Réglages des factures</div><div class="fin-sub">Ta raison sociale, ton SIREN et ton adresse sont ceux de ton Qonto. Fais valider la TVA par ton comptable.</div><div class="fin-form">'
+    + '<label>TVA<select class="form-input" id="fin-q-vat" onchange="document.getElementById(\'fin-q-why\').style.display=this.value===\'0\'?\'\':\'none\'">' + [0, 5.5, 10, 20].map(function(r) { return '<option value="' + r + '"' + (q.vat_rate === r ? ' selected' : '') + '>' + (r ? String(r).replace('.', ',') + ' %' : 'Pas de TVA') + '</option>'; }).join('') + '</select></label>'
+    + '<label id="fin-q-why"' + (q.vat_rate ? ' style="display:none"' : '') + '>Mention sur la facture<select class="form-input" id="fin-q-reason">' + reasons.map(function(r) { return '<option value="' + r[0] + '"' + (q.vat_reason === r[0] ? ' selected' : '') + '>' + r[1] + '</option>'; }).join('') + '</select></label>'
+    + '<label>À payer sous<select class="form-input" id="fin-q-days">' + [0, 7, 15, 30].map(function(n) { return '<option value="' + n + '"' + (q.due_days === n ? ' selected' : '') + '>' + (n ? n + ' jours' : 'À réception') + '</option>'; }).join('') + '</select></label></div>'
+    + '<label class="fin-check"><input type="checkbox" id="fin-q-final"' + (q.finalize ? ' checked' : '') + '> Valider les factures tout de suite (sinon : brouillon à vérifier dans Qonto)</label>'
+    + '<div class="fin-save" style="gap:10px;margin-top:12px"><button class="btn btn-ghost" onclick="finQontoOff(this)">Déconnecter Qonto</button><button class="btn btn-primary" onclick="finQontoSet(this)">Enregistrer</button></div></div>';
+}
+function finQontoSet(btn) {
+  btn.disabled = true;
+  finApi('PUT', '/qonto/settings', { vat_rate: document.getElementById('fin-q-vat').value, vat_reason: document.getElementById('fin-q-reason').value, due_days: document.getElementById('fin-q-days').value, finalize: document.getElementById('fin-q-final').checked })
+    .then(function() { rvToast('Réglages enregistrés', 'success'); finBills(document.getElementById('fin-body')); }).catch(function(e) { btn.disabled = false; rvToast(e.message, 'error'); });
+}
+function finQontoOff(btn) {
+  btn.disabled = true;
+  finApi('DELETE', '/qonto').then(function() { rvToast('Qonto déconnecté', 'success'); finBills(document.getElementById('fin-body')); }).catch(function(e) { btn.disabled = false; rvToast(e.message, 'error'); });
 }

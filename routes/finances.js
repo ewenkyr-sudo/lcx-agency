@@ -260,4 +260,180 @@ router.put('/settle', ownerOnly, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// ============ FACTURES AUX MODÈLES (QONTO) — compte principal ============
+// OnlyFans, MyM et Telegram : la modèle encaisse, puis te paie ta part + le chatting sur facture.
+// Reveal paie lui-même l'agence : pas de facture. Modèle solo d'un associé : c'est lui qui facture.
+const Q = require('../services/finance/qonto');
+const BILL_PLATS = ['onlyfans', 'mym', 'telegram'];
+const PLAT_NAME = { onlyfans: 'OnlyFans', mym: 'MyM', telegram: 'Telegram' };
+const eur = c => (c / 100).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' });
+const monthLabel = m => new Date(m + '-15T12:00:00Z').toLocaleDateString('fr-FR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+const normTxt = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+async function dueFor(a, month, today) {
+  const { cfgs, settings } = await loadConfig(a);
+  const end = F.monthEnd(month) < today ? F.monthEnd(month) : today;
+  const rows = await loadRows(a, month + '-01', end, null);
+  const billed = await loadBilled(a, settings);
+  const all = F.applyInvoices(F.lines(rows, cfgs).filter(l => l.d <= today), billed, cfgs, null).filter(l => l.d.slice(0, 7) === month);
+  const out = {};
+  for (const l of all) {
+    const c = cfgs[l.model_id];
+    if (!c || c.manager === 'partner' || !BILL_PLATS.includes(l.platform)) continue;
+    const o = out[l.model_id] = out[l.model_id] || { model_id: l.model_id, name: l.name, plats: {} };
+    const p = o.plats[l.platform] = o.plats[l.platform] || { net: 0, cents: 0 };
+    p.net += l.net; p.cents += l.me + l.chatting;
+  }
+  return Object.values(out).map(o => {
+    const lines = BILL_PLATS.filter(p => o.plats[p] && Math.round(o.plats[p].cents) > 0).map(p => {
+      const x = o.plats[p], cents = Math.round(x.cents), pc = x.net ? Math.round(x.cents / x.net * 1000) / 10 : 0;
+      return { platform: p, cents, net: Math.round(x.net), title: `Gestion ${PLAT_NAME[p]} ${monthLabel(month)}`,
+        description: `Gestion du compte ${PLAT_NAME[p]} et chatting, ${monthLabel(month)} : ${String(pc).replace('.', ',')} % du net (${eur(Math.round(x.net))})` };
+    });
+    return { model_id: o.model_id, name: o.name, lines, cents: lines.reduce((s, l) => s + l.cents, 0) };
+  }).filter(o => o.cents > 0).sort((x, y) => y.cents - x.cents);
+}
+
+const clientOk = c => !!c && (c.kind === 'company' ? !!c.company : !!(c.first_name && c.last_name)) && !!(c.street && c.zip && c.city);
+const maskIban = i => (i ? i.slice(0, 4) + ' •••• ' + i.slice(-4) : null);
+
+// virement reçu qui correspond à une facture : même montant, et si possible le nom de la modèle dans le libellé
+function matchTx(bill, txs, used, client) {
+  const names = [bill.name, client && client.last_name, client && client.company].filter(Boolean).map(normTxt).filter(n => n.length > 2);
+  const from = new Date(bill.created_at).getTime() - 30 * 864e5;
+  const c = txs.filter(t => !used.has(t.id) && Number(t.amount_cents) === bill.amount_cents && (!t.settled_at || new Date(t.settled_at).getTime() >= from));
+  const named = c.find(t => names.some(n => normTxt([t.label, t.reference, t.note].join(' ')).includes(n)));
+  const t = named || c[0];
+  return t ? { id: t.id, label: t.label, reference: t.reference, day: t.settled_at ? parisDay(t.settled_at) : null, sure: !!named } : null;
+}
+
+async function billsView(a, month, today) {
+  const { row } = await Q.load(a);
+  const [due, saved, clients, models, owed, txs] = await Promise.all([
+    dueFor(a, month, today),
+    pool.query('SELECT * FROM finance_bills WHERE agency_id = $1 AND month = $2', [a, month]),
+    pool.query('SELECT * FROM finance_clients WHERE agency_id = $1', [a]),
+    pool.query('SELECT id, name FROM models WHERE agency_id = $1 OR agency_id IS NULL', [a]),
+    pool.query(`SELECT b.*, m.name FROM finance_bills b JOIN models m ON m.id = b.model_id WHERE b.agency_id = $1 AND b.status IN ('draft','unpaid') ORDER BY b.month, m.name`, [a]),
+    pool.query('SELECT * FROM finance_qonto_tx WHERE agency_id = $1 ORDER BY settled_at DESC NULLS LAST LIMIT 300', [a]),
+  ]);
+  const cl = Object.fromEntries(clients.rows.map(c => [c.model_id, c])), sv = Object.fromEntries(saved.rows.map(b => [b.model_id, b]));
+  const used = new Set((await pool.query('SELECT tx_id FROM finance_bills WHERE agency_id = $1 AND tx_id IS NOT NULL', [a])).rows.map(r => r.tx_id));
+  const bill = b => b && { id: b.id, status: b.status, number: b.number, amount: b.amount_cents, url: b.invoice_url, due_date: b.due_date ? parisDay(b.due_date) : null, paid_at: b.paid_at ? parisDay(b.paid_at) : null, lines: b.lines };
+  const list = due.map(d => ({ ...d, bill: bill(sv[d.model_id]), client: cl[d.model_id] || null, client_ok: clientOk(cl[d.model_id]) }));
+  // factures déjà faites pour une modèle qui n'a plus rien à facturer (chiffres corrigés depuis)
+  for (const b of saved.rows) if (!list.find(x => x.model_id === b.model_id)) {
+    const m = models.rows.find(x => x.id === b.model_id);
+    list.push({ model_id: b.model_id, name: m ? m.name : 'Modèle', lines: [], cents: 0, bill: bill(b), client: cl[b.model_id] || null, client_ok: clientOk(cl[b.model_id]) });
+  }
+  const waiting = owed.rows.map(b => {
+    const due = b.due_date ? parisDay(b.due_date) : null;
+    return { id: b.id, model_id: b.model_id, name: b.name, month: b.month, amount: b.amount_cents, status: b.status, number: b.number, url: b.invoice_url, due_date: due,
+      late: due && due < today ? Math.round((Date.parse(today) - Date.parse(due)) / 864e5) : 0,
+      match: b.status === 'unpaid' ? matchTx(b, txs.rows, used, cl[b.model_id]) : null };
+  });
+  return {
+    month, current: today.slice(0, 7), today,
+    qonto: row && row.creds ? { connected: true, org_name: row.org_name, iban: maskIban(row.iban), balance: row.balance_cents != null ? Number(row.balance_cents) : null, balance_at: row.balance_at, last_sync_at: row.last_sync_at, last_error: row.last_error,
+      vat_rate: Number(row.vat_rate), vat_reason: row.vat_reason, due_days: row.due_days, finalize: row.finalize } : { connected: false },
+    models: list, waiting,
+    received: txs.rows.slice(0, 8).map(t => ({ id: t.id, amount: Number(t.amount_cents), label: t.label, day: t.settled_at ? parisDay(t.settled_at) : null })),
+  };
+}
+
+// après une synchro : les virements sûrs (montant exact + nom de la modèle) marquent la facture payée
+async function autoMatch(a, today) {
+  const v = await billsView(a, today.slice(0, 7), today);
+  for (const w of v.waiting) if (w.match && w.match.sure) {
+    const b = (await pool.query('SELECT qonto_id FROM finance_bills WHERE id = $1', [w.id])).rows[0];
+    await Q.saveInvoice(w.id, await Q.markPaid(a, b.qonto_id, w.match.day && w.match.day <= today ? w.match.day : null));
+    await pool.query('UPDATE finance_bills SET tx_id = $2 WHERE id = $1', [w.id, w.match.id]);
+  }
+}
+
+router.get('/bills', ownerOnly, wrap(async (req, res) => {
+  const today = parisDate(0), cur = today.slice(0, 7);
+  const month = isMonth(req.query.month) && req.query.month <= cur ? req.query.month : F.addMonth(cur, -1);
+  res.json(await billsView(req.agencyId, month, today));
+}));
+
+router.put('/qonto', ownerOnly, wrap(async (req, res) => {
+  await Q.connect(req.agencyId, req.body?.login, req.body?.secret);
+  await Q.sync(req.agencyId).catch(() => {});
+  res.json({ ok: true });
+}));
+router.delete('/qonto', ownerOnly, wrap(async (req, res) => {
+  await pool.query('UPDATE finance_qonto SET creds = NULL WHERE agency_id = $1', [req.agencyId]);
+  res.json({ ok: true });
+}));
+router.put('/qonto/settings', ownerOnly, wrap(async (req, res) => {
+  const b = req.body || {}, rate = Number(String(b.vat_rate ?? 0).replace(',', '.')), days = Math.round(Number(b.due_days));
+  if (![0, 5.5, 10, 20].includes(rate)) throw fail(400, 'TVA : 0, 5,5, 10 ou 20 %');
+  if (!(days >= 0 && days <= 90)) throw fail(400, 'Délai de paiement : entre 0 et 90 jours');
+  const reason = ['S293B', 'S262.1', 'S259', 'S283', 'S261', 'S262', 'S263'].includes(b.vat_reason) ? b.vat_reason : null;
+  const r = await pool.query('UPDATE finance_qonto SET vat_rate=$2, vat_reason=$3, due_days=$4, finalize=$5 WHERE agency_id=$1', [req.agencyId, rate, reason, days, !!b.finalize]);
+  if (!r.rowCount) throw fail(400, 'Connecte d\'abord ton compte Qonto');
+  res.json({ ok: true });
+}));
+router.post('/qonto/sync', ownerOnly, wrap(async (req, res) => {
+  await Q.sync(req.agencyId);
+  await autoMatch(req.agencyId, parisDate(0));
+  res.json({ ok: true });
+}));
+
+router.put('/clients/:id', ownerOnly, wrap(async (req, res) => {
+  const a = req.agencyId, id = Number(req.params.id), b = req.body || {};
+  if (!(await pool.query('SELECT 1 FROM models WHERE id = $1 AND (agency_id = $2 OR agency_id IS NULL)', [id, a])).rows[0]) throw fail(404, 'Modèle introuvable');
+  const t = (v, n) => String(v || '').trim().slice(0, n) || null;
+  const c = { kind: b.kind === 'company' ? 'company' : 'individual', first_name: t(b.first_name, 60), last_name: t(b.last_name, 60), company: t(b.company, 250), siren: t(b.siren, 20),
+    email: t(b.email, 200), street: t(b.street, 250), zip: t(b.zip, 20), city: t(b.city, 50), country: (t(b.country, 2) || 'FR').toUpperCase() };
+  if (c.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(c.email)) throw fail(400, 'Email invalide');
+  if (!clientOk(c)) throw fail(400, c.kind === 'company' ? 'Mets le nom de la société et l\'adresse complète' : 'Mets le prénom, le nom et l\'adresse complète');
+  await pool.query(`INSERT INTO finance_clients (model_id, agency_id, kind, first_name, last_name, company, siren, email, street, zip, city, country) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+    ON CONFLICT (model_id) DO UPDATE SET agency_id=$2, kind=$3, first_name=$4, last_name=$5, company=$6, siren=$7, email=$8, street=$9, zip=$10, city=$11, country=$12, updated_at=NOW()`,
+  [id, a, c.kind, c.first_name, c.last_name, c.company, c.siren, c.email, c.street, c.zip, c.city, c.country]);
+  res.json({ ok: true });
+}));
+
+router.post('/bills', ownerOnly, wrap(async (req, res) => {
+  const a = req.agencyId, today = parisDate(0), month = req.body?.month, id = Number(req.body?.model_id);
+  if (!isMonth(month) || month >= today.slice(0, 7)) throw fail(400, 'On facture un mois terminé');
+  const d = (await dueFor(a, month, today)).find(x => x.model_id === id);
+  if (!d) throw fail(400, 'Rien à facturer pour cette modèle ce mois-ci');
+  const client = (await pool.query('SELECT * FROM finance_clients WHERE model_id = $1 AND agency_id = $2', [id, a])).rows[0];
+  if (!clientOk(client)) throw fail(400, 'Remplis d\'abord les infos de facturation de ' + d.name);
+  const prev = (await pool.query('SELECT * FROM finance_bills WHERE agency_id = $1 AND model_id = $2 AND month = $3', [a, id, month])).rows[0];
+  if (prev && prev.status !== 'canceled') throw fail(400, 'La facture existe déjà dans Qonto');
+  const bill = (await pool.query(`INSERT INTO finance_bills (agency_id, model_id, month, amount_cents, lines, status, qonto_id, number, invoice_url, paid_at, tx_id, created_at)
+    VALUES ($1,$2,$3,$4,$5,'draft',NULL,NULL,NULL,NULL,NULL,NOW()) ON CONFLICT (agency_id, model_id, month) DO UPDATE SET amount_cents=$4, lines=$5, status='draft', qonto_id=NULL, number=NULL, invoice_url=NULL, paid_at=NULL, tx_id=NULL, created_at=NOW() RETURNING *`,
+  [a, id, month, d.cents, JSON.stringify(d.lines)])).rows[0];
+  try { await Q.createInvoice(a, { ...bill, lines: d.lines }, client, today); }
+  catch (e) { await pool.query('DELETE FROM finance_bills WHERE id = $1', [bill.id]); throw e; }
+  res.json({ ok: true });
+}));
+
+// « c'est bien ce virement » ou « payée » à la main
+router.post('/bills/:id/paid', ownerOnly, wrap(async (req, res) => {
+  const a = req.agencyId, b = (await pool.query('SELECT * FROM finance_bills WHERE id = $1 AND agency_id = $2', [Number(req.params.id), a])).rows[0];
+  if (!b || !b.qonto_id) throw fail(404, 'Facture introuvable');
+  if (b.status !== 'unpaid') throw fail(400, b.status === 'draft' ? 'Valide d\'abord la facture dans Qonto' : 'Facture déjà réglée');
+  const today = parisDate(0); let day = null, tx = null;
+  if (req.body?.tx_id) {
+    const t = (await pool.query('SELECT * FROM finance_qonto_tx WHERE agency_id = $1 AND id = $2', [a, String(req.body.tx_id)])).rows[0];
+    if (!t) throw fail(404, 'Virement introuvable');
+    tx = t.id; day = t.settled_at ? parisDay(t.settled_at) : null;
+  }
+  await Q.saveInvoice(b.id, await Q.markPaid(a, b.qonto_id, day && day <= today ? day : null));
+  await pool.query('UPDATE finance_bills SET tx_id = $2 WHERE id = $1', [b.id, tx]);
+  res.json({ ok: true });
+}));
+
+// synchro Qonto automatique (toutes les 3 h)
+router.qontoSyncAll = async () => {
+  const { rows } = await pool.query('SELECT agency_id FROM finance_qonto WHERE creds IS NOT NULL');
+  for (const r of rows) {
+    try { await Q.sync(r.agency_id); await autoMatch(r.agency_id, parisDate(0)); } catch (e) { console.error('[QONTO] synchro agence', r.agency_id, e.message); }
+  }
+};
+
 module.exports = router;

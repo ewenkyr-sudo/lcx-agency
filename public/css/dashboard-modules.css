@@ -447,3 +447,4 @@
 .fin-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin: 14px 0 8px; } .fin-check { display: flex; align-items: center; gap: 10px; font-size: 14px; margin-top: 14px; cursor: pointer; }
 .fin-cost { display: grid; grid-template-columns: 2fr 1fr 1fr 1.2fr 1.2fr auto; gap: 10px; align-items: end; margin-top: 12px; } .fin-cost > *, .fin-form > * { min-width: 0; } .fin-cost .form-input, .fin-form .form-input, .fin-inv-f .form-input { width: 100%; min-width: 0; } .fin-top .panel { margin: 0; } .fin-save { display: flex; justify-content: flex-end; }
 @media (max-width: 768px) { .fin-cost { grid-template-columns: 1fr 1fr; } .fin-cost .c-label { grid-column: 1 / -1; } .fin-big { font-size: 27px; } }
+#fin-body a:not(.btn) { color: var(--accent-blue-light); }
