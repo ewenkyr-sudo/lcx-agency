@@ -245,6 +245,11 @@ async function setupCronJobs() {
     updateAgencyAccounts();
   }, { timezone: 'Europe/Paris' });
 
+  // Qonto : solde, virements reçus et factures des modèles
+  cron.schedule('17 */3 * * *', () => {
+    require('../routes/finances').qontoSyncAll().catch(e => console.error('[QONTO]', e.message));
+  }, { timezone: 'Europe/Paris' });
+
   console.log(`Cron jobs configured: daily report at ${dailyHour} (Paris), weekly Monday 9h, inactive check every 30min, avatar refresh 4h`);
 }
 
